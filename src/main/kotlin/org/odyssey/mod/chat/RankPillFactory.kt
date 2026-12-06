@@ -94,11 +94,12 @@ internal object RankPillFactory {
     }
 
     /**
-     * The reply arrow above a reply's flag, in the flag's colour: it rises from the middle of the
-     * flag, as Discord's rises from an avatar, and turns toward the quote at its middle.
+     * The start of a reply's quote line, in its flag's colour: the flag's bar at the edge, so the
+     * bracket runs unbroken from the quote through the flag and its wrapped lines, then the reply
+     * arrow, which rises from the flag, as Discord's rises from an avatar, and turns toward the quote.
      */
     fun replySpine(color: Int): MutableComponent =
-        Component.literal(SOURCE_PULL + REPLY_SPINE + MARKER_PAD)
+        Component.literal(SOURCE_PULL + CONTINUATION_RAIL + REPLY_SPINE + MARKER_PAD)
             .withStyle(Style.EMPTY.withFont(discordFont).withColor(color).withoutShadow())
 
     /** Discord's face without its flag, marking a quoted original as written on Discord. */

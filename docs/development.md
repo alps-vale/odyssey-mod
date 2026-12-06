@@ -56,9 +56,9 @@ odyssey-designs. It covers rank pills and draws the guild channel tab as the 4px
 rail that live guild chat shows; it does not cover Wynncraft's own rank badges, so
 every in-game author in the scene is linked and shows an Odyssey pill instead. The
 stand-in server wraps long guild lines itself and starts each continuation with that
-rail, as Wynncraft does, so vanilla never wraps them. Vanilla still draws its grey
-2px system-message marker over the left half of every native guild line's rail;
-bridged lines carry no tag, so they never get it. Screenshots use GUI scale 2.
+rail, as Wynncraft does, so vanilla never wraps them. Odyssey drops vanilla's grey
+system-message marker from guild lines, so it never covers the rail. Screenshots use
+GUI scale 2.
 
 ## Repository configuration
 

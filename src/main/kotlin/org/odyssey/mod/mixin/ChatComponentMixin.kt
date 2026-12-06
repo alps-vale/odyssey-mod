@@ -1,6 +1,7 @@
 package org.odyssey.mod.mixin
 
 import net.minecraft.client.GuiMessage
+import net.minecraft.client.GuiMessageTag
 import com.llamalad7.mixinextras.sugar.Local
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.components.ChatComponent
@@ -25,6 +26,19 @@ abstract class ChatComponentMixin {
         OdysseyDiagnostics.callback("guild chat decoration") {
             GuildChatDecorator.decorate(component)
         }
+
+    @ModifyVariable(
+        method = ["addMessage(Lnet/minecraft/network/chat/Component;Lnet/minecraft/network/chat/MessageSignature;Lnet/minecraft/client/GuiMessageTag;)V"],
+        at = At("HEAD"),
+        argsOnly = true,
+        ordinal = 0,
+    )
+    private fun `odyssey$keepGuildBarClear`(
+        tag: GuiMessageTag?,
+        @Local(argsOnly = true) component: Component,
+    ): GuiMessageTag? = OdysseyDiagnostics.callback("guild chat tag") {
+        GuildChatDecorator.tag(component, tag)
+    }
 
     // Transform the stored result so other mods can still redirect the wrapping call.
     @ModifyVariable(

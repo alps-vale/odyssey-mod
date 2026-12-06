@@ -31,8 +31,10 @@ internal sealed interface ActorEvidence {
  */
 internal object GuildEventParser {
     private const val GUILD_COLOR = 0x55FFFF
-    private const val GUILD_BADGE = "\uDAFF\uDFFC\uE006\uDAFF\uDFFF\uE002\uDAFF\uDFFE"
-    private const val CONTINUATION = "\uDAFF\uDFFC\uE001\uDB00\uDC06"
+    /** Wynncraft's guild-channel badge, which starts every guild line, chat and events alike. */
+    const val GUILD_BADGE = "\uDAFF\uDFFC\uE006\uDAFF\uDFFF\uE002\uDAFF\uDFFE"
+    /** Wynncraft's guild bar alone, which starts wrapped guild lines and some whole guild messages. */
+    const val CONTINUATION = "\uDAFF\uDFFC\uE001\uDB00\uDC06"
     private const val MAX_TEXT_CHARS = 256
     private const val NAME = "([A-Za-z0-9_ ]+)"
     private val RANK = GuildRank.entries.joinToString("|", "(", ")") { it.label }

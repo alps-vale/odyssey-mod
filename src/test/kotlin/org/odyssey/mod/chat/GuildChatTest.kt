@@ -3,6 +3,7 @@ package org.odyssey.mod.chat
 import com.google.gson.JsonParser
 import com.mojang.serialization.JsonOps
 import net.minecraft.SharedConstants
+import net.minecraft.client.GuiMessageTag
 import net.minecraft.network.chat.ClickEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.ComponentSerialization
@@ -489,6 +490,18 @@ class GuildChatTest {
             Optional.empty()
         }, Style.EMPTY)
         return result
+    }
+
+    @Test
+    fun `guild lines drop vanilla's grey System marker so guild chat's bar stays clear`() {
+        val guild = fixture("guild_multiline.json")
+        assertNull(GuildChatDecorator.tag(guild, GuiMessageTag.system()))
+        // Wynncraft starts some guild messages with its bar alone instead of the badge.
+        assertNull(GuildChatDecorator.tag(fixture("guild_repeated.json"), GuiMessageTag.system()))
+        // Other server messages keep it, and guild lines keep any other tag.
+        assertSame(GuiMessageTag.system(), GuildChatDecorator.tag(Component.literal("Welcome back!"), GuiMessageTag.system()))
+        val modified = GuiMessageTag.chatModified("original")
+        assertSame(modified, GuildChatDecorator.tag(guild, modified))
     }
 
     private fun fixture(name: String): Component {

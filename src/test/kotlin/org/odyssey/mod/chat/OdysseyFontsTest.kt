@@ -89,14 +89,18 @@ class OdysseyFontsTest {
         // a message's flag and bar read as one bracket, as Wynncraft's do.
         val bar = setOf(0, 1, 2, 3)
         assertTrue((0..8).all { font.opaqueColumns('\uF8F3', it..it) == bar })
-        // The reply arrow rises from the middle of the flag's top edge and lands on it.
-        val arrow = font.opaqueColumns('\uF8F5', 5..8)
+        // A reply's quote line starts with the same bar, so the bracket runs unbroken from the quote
+        // through the flag below. The arrow follows one clear pixel after the bar and lands on the flag.
+        val (quote, _) = font.place(RankPillFactory.replySpine(0xFFFFFF).string)
+        assertEquals(Placed(-4, 4), quote[0])
+        val arrow = font.opaqueColumns('\uF8F5', 5..8).map { it + quote[1].x }.toSet()
         assertEquals(2, arrow.size)
+        assertTrue(arrow.min() >= 1, "the arrow leaves a clear pixel after the bar")
         for (flag in listOf('\uF8F2', '\uF8F7')) {
             assertTrue(font.opaqueColumns(flag, 8..8).containsAll(bar), "flag U+${flag.code.toString(16)} meets its bar")
-            val top = font.opaqueColumns(flag, 0..0)
+            assertTrue(font.opaqueColumns(flag, 0..0).containsAll(bar), "the quote row's bar meets flag U+${flag.code.toString(16)}")
+            val top = font.opaqueColumns(flag, 0..0).map { it - 4 }
             assertTrue(top.containsAll(arrow), "flag U+${flag.code.toString(16)} carries the arrow")
-            assertEquals(top.min() + top.max(), arrow.min() + arrow.max(), "flag U+${flag.code.toString(16)} centres it")
         }
     }
 

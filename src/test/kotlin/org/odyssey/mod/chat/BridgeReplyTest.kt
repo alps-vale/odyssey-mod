@@ -46,8 +46,8 @@ class BridgeReplyTest {
         val rendered = BridgeChatRenderer.component(frame("server_chat_discord_reply_wynn.json"))
         val (quote, reply) = rendered.string.split("\n")
 
-        // The quote: the reply arrow at the edge, the player's face, their name and what they said.
-        assertTrue(quote.startsWith("\uF8FE\uF8FE\uF8FE\uF8FE\uF8F5"), quote)
+        // The quote: the flag's bar at the edge, the reply arrow, the player's face, their name and what they said.
+        assertTrue(quote.startsWith("\uF8FE\uF8FE\uF8FE\uF8FE\uF8F3\uF8F5"), quote)
         assertTrue(quote.endsWith("Brannoc anyone up for a raid at 9? we still need a healer"), quote)
         val faces = descendants(rendered).mapNotNull { (it.contents as? ObjectContents)?.contents() as? PlayerSprite }
         assertEquals(brannoc, faces.single().player().partialProfile().id())

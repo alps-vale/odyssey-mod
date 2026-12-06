@@ -1,5 +1,6 @@
 package org.odyssey.mod.chat
 
+import net.minecraft.client.GuiMessageTag
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.FormattedText
 import net.minecraft.network.chat.MutableComponent
@@ -35,6 +36,18 @@ internal object GuildChatDecorator {
         } finally {
             activeHeader = previous
         }
+    }
+
+    /**
+     * Every guild-channel line starts with Wynncraft's guild bar at the window's edge. Vanilla marks
+     * server messages with a grey "System" indicator over the left half of it, so guild lines go
+     * without one, as bridged lines do.
+     */
+    fun tag(component: Component, tag: GuiMessageTag?): GuiMessageTag? {
+        if (tag != GuiMessageTag.system()) return tag
+        val text = component.string
+        val guild = text.startsWith(GuildEventParser.GUILD_BADGE) || text.startsWith(GuildEventParser.CONTINUATION)
+        return if (guild) null else tag
     }
 
     fun decorate(component: Component): Component {
