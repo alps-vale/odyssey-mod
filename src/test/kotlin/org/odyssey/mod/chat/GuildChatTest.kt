@@ -3,6 +3,7 @@ package org.odyssey.mod.chat
 import com.google.gson.JsonParser
 import com.mojang.serialization.JsonOps
 import net.minecraft.SharedConstants
+import net.minecraft.client.GuiMessageTag
 import net.minecraft.network.chat.ClickEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.ComponentSerialization
@@ -201,11 +202,11 @@ class GuildChatTest {
         )
         assertTrue('\uF8F2' in BridgeChatRenderer.componentForDisplay(discord).string)
         assertTrue('\uF8F2' !in BridgeChatRenderer.componentForDisplay(discord).string)
-        assertNotNull(BridgeChatRenderer.continuationPrefix(rendered))
+        assertNotNull(BridgeChatRenderer.layout(rendered))
 
         BridgeChatRenderer.reset()
 
-        assertNull(BridgeChatRenderer.continuationPrefix(rendered))
+        assertNull(BridgeChatRenderer.layout(rendered))
         assertTrue('\uF8F2' in BridgeChatRenderer.componentForDisplay(discord).string)
     }
 
@@ -393,11 +394,7 @@ class GuildChatTest {
             ),
         )
         assertEquals(1, rendered.string.count { it == '\n' })
-        assertTrue(
-            assertNotNull(BridgeChatRenderer.continuationPrefix(rendered))
-                .string.codePoints()
-                .anyMatch { it >= 0xE000 },
-        )
+        assertEquals(RankPillFactory.GUILD_FLAG_COLOR, assertNotNull(BridgeChatRenderer.layout(rendered)).railColor)
         val discord = BridgeChatRenderer.component(
             ServerMessage.Chat(
                 PROTOCOL_VERSION,
@@ -416,13 +413,13 @@ class GuildChatTest {
         assertTrue(discord.string.contains('\uF8F2'))
         assertTrue(!discord.string.contains('\uE004'))
         assertTrue("DISCORD" !in discord.string)
+        // Discord's flag at the edge, where guild chat's own flag goes; a continuation gets its bar.
         assertEquals(
             "\uF8FE\uF8FE\uF8FE\uF8FE\uF8F2\uF8FD\uF8FD",
             RankPillFactory.discordSource().string,
         )
         assertEquals(
-            "\uF8FE\uF8FE\uF8FE\uF8FE\uF8F3" +
-                "\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD",
+            "\uF8FE\uF8FE\uF8FE\uF8FE\uF8F3" + "\uF8FD".repeat(10),
             RankPillFactory.discordSource(continuation = true).string,
         )
     }
@@ -493,6 +490,18 @@ class GuildChatTest {
             Optional.empty()
         }, Style.EMPTY)
         return result
+    }
+
+    @Test
+    fun `guild lines drop vanilla's grey System marker so guild chat's bar stays clear`() {
+        val guild = fixture("guild_multiline.json")
+        assertNull(GuildChatDecorator.tag(guild, GuiMessageTag.system()))
+        // Wynncraft starts some guild messages with its bar alone instead of the badge.
+        assertNull(GuildChatDecorator.tag(fixture("guild_repeated.json"), GuiMessageTag.system()))
+        // Other server messages keep it, and guild lines keep any other tag.
+        assertSame(GuiMessageTag.system(), GuildChatDecorator.tag(Component.literal("Welcome back!"), GuiMessageTag.system()))
+        val modified = GuiMessageTag.chatModified("original")
+        assertSame(modified, GuildChatDecorator.tag(guild, modified))
     }
 
     private fun fixture(name: String): Component {

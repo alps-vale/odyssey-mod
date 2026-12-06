@@ -33,16 +33,29 @@ class SettingsCommandsTest {
         fun complete(text: String) = dispatcher.getCompletionSuggestions(dispatcher.parse(text, source))
             .get().list.map { it.text }
 
-        assertEquals(listOf("autoConnect", "bridgeVisible", "checkUpdates", "discordRankOverrides"), complete("odyssey config "))
+        assertEquals(
+            listOf("animatedRoleColors", "autoConnect", "bridgeVisible", "checkUpdates", "discordRankOverrides"),
+            complete("odyssey config "),
+        )
         assertEquals(listOf("false", "true"), complete("odyssey config bridgeVisible "))
         assertEquals(listOf("bridgeVisible"), complete("odyssey config bridge"))
         dispatcher.execute("odyssey config bridgeVisible false", source)
         dispatcher.execute("odyssey config discordRankOverrides false", source)
         dispatcher.execute("odyssey config checkUpdates false", source)
-        assertEquals(OdysseyConfig(bridgeVisible = false, discordRankOverrides = false, checkUpdates = false), OdysseyConfig.load(path))
+        dispatcher.execute("odyssey config animatedRoleColors false", source)
+        assertEquals(
+            OdysseyConfig(bridgeVisible = false, discordRankOverrides = false, checkUpdates = false, animatedRoleColors = false),
+            OdysseyConfig.load(path),
+        )
         dispatcher.execute("odyssey config checkUpdates false", source)
-        assertEquals(3, writes, "unchanged settings do not rewrite disk or reapply runtime effects")
-        assertEquals(listOf(OdysseySetting.BRIDGE_VISIBLE, OdysseySetting.DISCORD_RANK_OVERRIDES, OdysseySetting.CHECK_UPDATES), applied)
+        assertEquals(4, writes, "unchanged settings do not rewrite disk or reapply runtime effects")
+        assertEquals(
+            listOf(
+                OdysseySetting.BRIDGE_VISIBLE, OdysseySetting.DISCORD_RANK_OVERRIDES,
+                OdysseySetting.CHECK_UPDATES, OdysseySetting.ANIMATED_ROLE_COLORS,
+            ),
+            applied,
+        )
         dispatcher.execute("odyssey config bridgeVisible", source)
         assertEquals("bridgeVisible = false", feedback.last())
         dispatcher.execute("odyssey config", source)

@@ -2,12 +2,16 @@ package org.odyssey.mod.chat
 
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.FontDescription
+import net.minecraft.network.chat.HoverEvent
 import net.minecraft.network.chat.MutableComponent
 import net.minecraft.network.chat.Style
+import net.minecraft.network.chat.contents.objects.PlayerSprite
 import net.minecraft.resources.Identifier
+import net.minecraft.world.item.component.ResolvableProfile
 import org.odyssey.mod.network.RankColors
 import org.odyssey.mod.network.RankPresentation
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToInt
 
 internal object RankPillFactory {
@@ -20,12 +24,32 @@ internal object RankPillFactory {
     private const val DISCORD_MARK = '\uF8F2'
     private const val SYSTEM_MARK = '\uF8F4'
     private const val CONTINUATION_RAIL = '\uF8F3'
+    private const val REPLY_SPINE = '\uF8F5'
+    private const val DISCORD_FACE = '\uF8F6'
+    private const val GUILD_FLAG = '\uF8F7'
+    private const val GUILD_INITIALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    private const val FIRST_INITIAL = 0xE100
+    private const val ONE_PIXEL = '\uF8FD'
+    /**
+     * Back from the text column (four pixels in) to the window's edge, where Wynncraft starts each
+     * guild line's mark: its flag on a message's first line, its bar on the lines below.
+     */
     private const val SOURCE_PULL = "\uF8FE\uF8FE\uF8FE\uF8FE"
+    /** A flag's tip ends at column 7; text starts at 11, Wynncraft's own guild text column. */
     private const val MARKER_PAD = "\uF8FD\uF8FD"
-    private const val RAIL_PAD = "\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD"
-    private const val DISCORD_BLURPLE = 0x5865F2
+    private const val BACK_TO_FLAG = "\uF8FE\uF8FE\uF8FE\uF8FE\uF8FE\uF8FE\uF8FE\uF8FE\uF8FE\uF8FE\uF8FE\uF8FE"
+    private const val PAST_INITIAL = "\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD"
+    /** From the bar (it advances to column 1) on to the text column. */
+    private const val RAIL_PAD = 10
+    /** Wynncraft's guild-chat aqua, which carries another guild's initial on its flag. */
+    const val GUILD_AQUA = 0x55FFFF
+    /** The Discord flag's deep, quiet blurple, which its bar and a reply's arrow share. */
+    const val DISCORD_COLOR = 0x454E8F
+    /** Discord's face, the same soft ink as on the flag, marking a quoted Discord original. */
+    const val DISCORD_FACE_COLOR = 0xAEB4DF
+    /** Another guild's flag: dark, with its initial in Wynncraft's guild-chat aqua. */
+    const val GUILD_FLAG_COLOR = 0x24484D
     private const val PILL_LABEL_COLOR = 0x1F2126
-    private const val WYNN_AQUA = 0x55FFFF
     private const val PILL_CELL_WIDTH = 6
     private val pillFont =
         FontDescription.Resource(Identifier.fromNamespaceAndPath("odyssey", "pill"))
@@ -37,25 +61,69 @@ internal object RankPillFactory {
     fun label(label: String, colors: RankColors): MutableComponent =
         pill(boundedLabel(label), colors)
 
+    /**
+     * Discord's flag at the window's edge, where Wynncraft sets its own guild flag. A message
+     * continuing a group of Discord messages gets the flag's bar instead, as a wrapped line does.
+     */
     fun discordSource(continuation: Boolean = false): MutableComponent =
-        if (continuation) {
-            rail(DISCORD_BLURPLE)
-        } else {
-            Component.literal(SOURCE_PULL + DISCORD_MARK + MARKER_PAD)
-                .withStyle(Style.EMPTY.withFont(discordFont).withColor(0xFFFFFF))
-        }
+        if (continuation) rail(DISCORD_COLOR)
+        else Component.literal(SOURCE_PULL + DISCORD_MARK + MARKER_PAD)
+            .withStyle(Style.EMPTY.withFont(discordFont).withColor(0xFFFFFF))
 
     fun systemSource(): MutableComponent =
         Component.literal(SOURCE_PULL + SYSTEM_MARK + MARKER_PAD)
             .withStyle(Style.EMPTY.withFont(discordFont).withColor(0xFFFFFF).withoutShadow())
 
 
-    fun wynnSource(prefix: String): MutableComponent =
-        Component.literal("[$prefix]").withStyle(Style.EMPTY.withColor(WYNN_AQUA))
+    /**
+     * Another guild's flag, the same tab and footprint as Discord's, carrying the guild's initial,
+     * so its text starts in the same column. The full name is on hover.
+     */
+    fun guildSource(prefix: String): MutableComponent {
+        val flag = Component.literal(SOURCE_PULL + GUILD_FLAG)
+            .withStyle(Style.EMPTY.withFont(discordFont).withColor(GUILD_FLAG_COLOR))
+        val index = prefix.firstOrNull()?.uppercaseChar()?.let(GUILD_INITIALS::indexOf) ?: -1
+        // The flag advances 13; step back 12 to set a 6-wide initial on it, then on 8 to Discord's text column.
+        val rest = if (index < 0) MARKER_PAD
+        else BACK_TO_FLAG + (FIRST_INITIAL + index).toChar() + PAST_INITIAL
+        val initial = Component.literal(rest)
+            .withStyle(Style.EMPTY.withFont(discordFont).withColor(GUILD_AQUA).withoutShadow())
+        return flag.append(initial).withStyle(
+            Style.EMPTY.withHoverEvent(HoverEvent.ShowText(Component.literal("$prefix guild chat"))),
+        )
+    }
 
-    fun rail(color: Int): MutableComponent =
-        Component.literal(SOURCE_PULL + CONTINUATION_RAIL + RAIL_PAD)
+    /**
+     * The start of a reply's quote line, in its flag's colour: the flag's bar at the edge, so the
+     * bracket runs unbroken from the quote through the flag and its wrapped lines, then the reply
+     * arrow, which rises from the flag, as Discord's rises from an avatar, and turns toward the quote.
+     */
+    fun replySpine(color: Int): MutableComponent =
+        Component.literal(SOURCE_PULL + CONTINUATION_RAIL + REPLY_SPINE + MARKER_PAD)
             .withStyle(Style.EMPTY.withFont(discordFont).withColor(color).withoutShadow())
+
+    /** Discord's face without its flag, marking a quoted original as written on Discord. */
+    fun discordAvatar(): MutableComponent =
+        Component.literal(DISCORD_FACE.toString())
+            .withStyle(Style.EMPTY.withFont(discordFont).withColor(DISCORD_FACE_COLOR))
+
+    /** The player's own face, marking a replied-to message as written in game. */
+    fun playerFace(uuid: UUID): MutableComponent =
+        Component.`object`(PlayerSprite(ResolvableProfile.createUnresolved(uuid), true))
+
+    /** Exact horizontal spacing in pixels, independent of the surrounding font. */
+    fun gap(pixels: Int): MutableComponent =
+        Component.literal(ONE_PIXEL.toString().repeat(pixels)).withStyle(Style.EMPTY.withFont(discordFont))
+
+    /**
+     * The bar under a flag, in the flag's colour, as Wynncraft runs its aqua bar down a guild
+     * message's wrapped lines: four pixels wide at the window's edge, then on to column 11. A later
+     * message of a Discord group starts with it too.
+     */
+    fun rail(color: Int): MutableComponent =
+        Component.literal(SOURCE_PULL + CONTINUATION_RAIL)
+            .withStyle(Style.EMPTY.withFont(discordFont).withColor(color).withoutShadow())
+            .append(gap(RAIL_PAD))
 
     fun gradientText(text: String, colors: RankColors, baseStyle: Style = Style.EMPTY): MutableComponent {
         val result = Component.empty()

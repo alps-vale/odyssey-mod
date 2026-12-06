@@ -30,6 +30,14 @@ If the bridge stays disconnected, check your linked profile and guild role, then
 
 Wayfinder also has a `/online` command in Discord that shows the same report privately. Wynncraft status refreshes every two minutes; Odyssey connections are live. So "not connected" doesn't mean someone has no mod installed.
 
+## Discord messages and replies
+
+Messages from Discord start with a small dark blue flag carrying Discord's face, where guild chat shows its own flag. Messages from the other guild start with a dark flag carrying that guild's initial, like `V` for Vale. As in guild chat, a long message's wrapped lines have a bar in its flag's colour. Hover over the sender, or over a guild flag, to see where it came from. Click a Discord sender to open that exact message on Discord. Minecraft's own chat settings apply: with **Web Links** off nothing opens, and with **Prompt on Links** on you confirm the address first.
+
+When someone uses Discord's Reply, the message takes two lines. The first quotes what they answered, with an arrow from the reply's flag: the original author, with a Minecraft head if it was said in game or Discord's face if it was said on Discord, and the start of the original message. The second is the reply itself. This still makes sense after the original has scrolled away. Clicking the quote opens the original on Discord, which for an in-game message is the bridge's copy of it. Hover over the quote to read more of the original. If the original was deleted or never reached game chat, the quote line says so and shows nothing from it.
+
+Sender names in a Discord gradient or holographic role colour slowly flow through that role's colours. Solid colours stay still. Turn the motion off with `/odyssey config animatedRoleColors false`; names keep the same colours, without moving.
+
 ## Shared items
 
 Items shared in guild chat show up in Discord as embeds with the in-game tooltip. Native hover items work on their own. For a Wynntils share, someone receiving the in-game message needs Wynntils installed to provide a preview, and new-stat support follows their Wynntils version. If a preview can't be rendered, the message still arrives with a readable item label. Only the tooltip gets captured and rendered, never your screen.
@@ -59,6 +67,6 @@ If an update fails, run `/odyssey update download` to retry. To roll back, close
 
 Use `/odyssey config` to change settings while playing. Changes take effect immediately and are saved in `config/odyssey/config.json`. For example, `/odyssey config bridgeVisible false` hides incoming bridge messages without disconnecting. `/odyssey config autoConnect false` disconnects the bridge and discards queued observations; setting it to `true` reconnects while on Wynncraft.
 
-The four keys are `autoConnect`, `bridgeVisible`, `discordRankOverrides`, and `checkUpdates`, all defaulting to `true`. Close Minecraft before editing the file by hand. If a change cannot be saved, it still applies for the current session and the command reports the save failure; running it again retries the save.
+The five keys are `autoConnect`, `bridgeVisible`, `discordRankOverrides`, `checkUpdates`, and `animatedRoleColors`, all defaulting to `true`. Close Minecraft before editing the file by hand. If a change cannot be saved, it still applies for the current session and the command reports the save failure; running it again retries the save.
 
 Setting `discordRankOverrides` to `false` keeps native Wynncraft styling in guild chat and removes custom Discord ranks and name gradients from incoming bridge messages. Bridge messages keep their source marker and use the Wynncraft rank when one is available; otherwise no rank is shown. This only changes your in-game display, not messages posted to Discord. The `updates/` subfolder is the release cache.

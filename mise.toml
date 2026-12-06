@@ -52,6 +52,12 @@ env.ODYSSEY_DEVELOPMENT = "true"
 run = "./gradlew runClient"
 run_windows = "cmd.exe /d /c gradlew.bat runClient"
 
+[tasks.reply-lab-client]
+description = "Launch an isolated client against the local bridge lab (see ci/reply_lab.py)"
+env.ODYSSEY_DEVELOPMENT = "true"
+run = "./gradlew runReplyLab"
+run_windows = "cmd.exe /d /c gradlew.bat runReplyLab"
+
 [tasks.ci]
 description = "Run workflow lint and the complete Gradle build/test graph"
 depends = ["workflow-lint", "test-release", "build-ci"]

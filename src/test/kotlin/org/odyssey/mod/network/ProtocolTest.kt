@@ -6,6 +6,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class ProtocolTest {
     private val clientFixtures = listOf(
@@ -43,6 +45,10 @@ class ProtocolTest {
         "server_presentation_upsert.json",
         "server_presentation_remove.json",
         "server_error.json",
+        "server_chat_discord_reply_wynn.json",
+        "server_chat_discord_reply_discord.json",
+        "server_chat_discord_reply_unavailable.json",
+        "server_chat_discord_link.json",
     )
 
     @Test
@@ -195,6 +201,7 @@ class ProtocolTest {
         assertIs<ServerMessage.PresentationUpsert>(messages[6])
         assertIs<ServerMessage.PresentationRemove>(messages[7])
         assertIs<ServerMessage.Error>(messages[8])
+        messages.drop(9).forEach { assertIs<ServerMessage.Chat>(it) }
     }
 
     @Test
@@ -337,6 +344,111 @@ class ProtocolTest {
                 ProtocolCodec.decodeServer(ProtocolFrame.Text(frame))
             }
         }
+    }
+
+    @Test
+    fun `Discord replies name an in-game player, a Discord member, or nothing`() {
+        val inGame = assertIs<ServerMessage.Chat>(
+            ProtocolCodec.decodeServer(ProtocolFrame.Text(fixture("server_chat_discord_reply_wynn.json"))),
+        )
+        val original = assertNotNull(inGame.reply)
+        assertEquals(ChatSource.WYNN, original.source)
+        assertEquals("Brannoc", original.author?.displayName)
+        assertEquals("b7a22000-0000-4000-8000-00000000000b", original.author?.minecraftUuid)
+        assertEquals("anyone up for a raid at 9? we still need a healer", original.content)
+
+        val discord = assertIs<ServerMessage.Chat>(
+            ProtocolCodec.decodeServer(ProtocolFrame.Text(fixture("server_chat_discord_reply_discord.json"))),
+        )
+        assertEquals(ChatSource.DISCORD, discord.reply?.source)
+        assertNull(discord.reply?.author?.minecraftUuid)
+
+        val unavailable = assertIs<ServerMessage.Chat>(
+            ProtocolCodec.decodeServer(ProtocolFrame.Text(fixture("server_chat_discord_reply_unavailable.json"))),
+        )
+        assertEquals(ChatReply(), unavailable.reply)
+        assertFalse(assertNotNull(unavailable.reply).available)
+        assertNull(assertIs<ServerMessage.Chat>(
+            ProtocolCodec.decodeServer(ProtocolFrame.Text(fixture("server_chat_discord.json"))),
+        ).reply)
+    }
+
+    @Test
+    fun `rejects partial, oversized, multiline or misplaced replies`() {
+        val reply = fixture("server_chat_discord_reply_wynn.json")
+        val preview = "anyone up for a raid at 9? we still need a healer"
+        val invalidFrames = listOf(
+            // Only Discord messages are replies; an in-game line already is the original.
+            fixture("server_chat_wynn.json").trimEnd().removeSuffix("}") + ",\"reply\":{}}",
+            reply.replace("\"content\":\"$preview\"", "\"content\":\"${"x".repeat(MAX_REPLY_PREVIEW_CODE_POINTS + 1)}\""),
+            reply.replace("\"content\":\"$preview\"", "\"content\":\"line one\\nline two\""),
+            reply.replace("\"content\":\"$preview\"", "\"content\":\"\""),
+            reply.replace(",\"content\":\"$preview\"", ""),
+            reply.replace("\"source\":\"wynn\",", ""),
+            reply.replace(
+                "\"discord_id\":\"900000000000000103\",\"minecraft_uuid\":\"b7a22000-0000-4000-8000-00000000000b\",",
+                "",
+            ),
+            reply.replace("\"display_name\":\"Brannoc\"", "\"display_name\":\"Brannoc\\n[System] forged\""),
+            reply.replace("\"reply\":{", "\"reply\":{\"event_id\":\"77777777-7777-4777-8777-777777777777\","),
+        )
+        invalidFrames.forEachIndexed { index, frame ->
+            assertFails("invalid reply case $index") { ProtocolCodec.decodeServer(ProtocolFrame.Text(frame)) }
+        }
+        // The limit counts code points, so a full preview of emoji is still accepted.
+        val emoji = "😀".repeat(MAX_REPLY_PREVIEW_CODE_POINTS)
+        val longest = assertIs<ServerMessage.Chat>(ProtocolCodec.decodeServer(ProtocolFrame.Text(
+            reply.replace("\"content\":\"$preview\"", "\"content\":\"$emoji\""),
+        )))
+        assertEquals(emoji, longest.reply?.content)
+    }
+
+    @Test
+    fun `Discord posts become discord dot com links built from verified IDs only`() {
+        val reply = assertIs<ServerMessage.Chat>(
+            ProtocolCodec.decodeServer(ProtocolFrame.Text(fixture("server_chat_discord_reply_wynn.json"))),
+        )
+        assertEquals(
+            "https://discord.com/channels/910000000000000001/910000000000000010/1578806116521870001",
+            assertNotNull(reply.discordMessage).url().toString(),
+        )
+        // The in-game original links to the bridge's webhook copy of it, a different post.
+        assertEquals(
+            "https://discord.com/channels/910000000000000001/910000000000000010/1578806116521869312",
+            assertNotNull(reply.reply?.discordMessage).url().toString(),
+        )
+        assertNull(assertIs<ServerMessage.Chat>(
+            ProtocolCodec.decodeServer(ProtocolFrame.Text(fixture("server_chat_discord_reply_unavailable.json"))),
+        ).reply?.discordMessage)
+    }
+
+    @Test
+    fun `rejects forged, misplaced or unverifiable Discord posts`() {
+        val reply = fixture("server_chat_discord_reply_wynn.json")
+        val own = "\"message_id\":\"1578806116521870001\""
+        val invalidFrames = listOf(
+            reply.replace(own, "\"message_id\":\"01578806116521870001\""),
+            reply.replace(own, "\"message_id\":\"0\""),
+            reply.replace(own, "\"message_id\":\"\""),
+            reply.replace(own, "\"message_id\":\"18446744073709551616\""),
+            reply.replace(own, "\"message_id\":\"157880611652187000a\""),
+            reply.replace(own, "\"message_id\":\"https://evil.example/\""),
+            reply.replace(own, "$own,\"url\":\"https://evil.example/\""),
+            // An in-game line is the original itself, and an unavailable original has no post.
+            fixture("server_chat_wynn.json").trimEnd().removeSuffix("}") +
+                ",\"discord_message\":{\"guild_id\":\"1\",\"channel_id\":\"2\",\"message_id\":\"3\"}}",
+            fixture("server_chat_discord_reply_unavailable.json").replace(
+                "\"reply\":{}",
+                "\"reply\":{\"discord_message\":{\"guild_id\":\"1\",\"channel_id\":\"2\",\"message_id\":\"3\"}}",
+            ),
+        )
+        invalidFrames.forEachIndexed { index, frame ->
+            assertFails("invalid Discord post case $index") { ProtocolCodec.decodeServer(ProtocolFrame.Text(frame)) }
+        }
+        val largest = assertIs<ServerMessage.Chat>(ProtocolCodec.decodeServer(ProtocolFrame.Text(
+            reply.replace(own, "\"message_id\":\"18446744073709551615\""),
+        )))
+        assertEquals("18446744073709551615", largest.discordMessage?.messageId)
     }
 
     @Test

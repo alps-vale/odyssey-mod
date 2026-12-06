@@ -1,5 +1,6 @@
 package org.odyssey.mod.chat
 
+import net.minecraft.client.GuiMessageTag
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.FormattedText
 import net.minecraft.network.chat.MutableComponent
@@ -37,6 +38,18 @@ internal object GuildChatDecorator {
         }
     }
 
+    /**
+     * Every guild-channel line starts with Wynncraft's guild bar at the window's edge. Vanilla marks
+     * server messages with a grey "System" indicator over the left half of it, so guild lines go
+     * without one, as bridged lines do.
+     */
+    fun tag(component: Component, tag: GuiMessageTag?): GuiMessageTag? {
+        if (tag != GuiMessageTag.system()) return tag
+        val text = component.string
+        val guild = text.startsWith(GuildEventParser.GUILD_BADGE) || text.startsWith(GuildEventParser.CONTINUATION)
+        return if (guild) null else tag
+    }
+
     fun decorate(component: Component): Component {
         if (BridgeChatRenderer.observeDisplayed(component)) return component
         if (!enabled) return component
@@ -55,6 +68,8 @@ internal object GuildChatDecorator {
         val originalName = siblings[parsed.nameIndex]
         siblings[parsed.rankIndex] = RankPillFactory.rank(presentation.role)
         siblings[parsed.nameIndex] = decorateName(originalName, parsed.visibleName, presentation.role.colors)
+        val nameStart = siblings.take(parsed.nameIndex).sumOf { it.string.codePointLength() }
+        RoleColorMotion.register(decorated, NameSpan(nameStart, parsed.visibleName.codePointLength(), presentation.role.colors))
         return decorated
     }
 
@@ -63,13 +78,19 @@ internal object GuildChatDecorator {
         val rankStart = siblings.take(header.parsed.rankIndex).sumOf { it.string.length }
         val rankEnd = rankStart + siblings[header.parsed.rankIndex].string.length
         val nameStart = siblings.take(header.parsed.nameIndex).sumOf { it.string.length }
-        return Component.empty()
+        val beforeName = Component.empty()
             .appendRange(component, 0, rankStart)
             .append(RankPillFactory.rank(role))
             .appendRange(component, rankEnd, nameStart)
+        val namePosition = beforeName.string.codePointLength()
+        val decorated = beforeName
             .append(decorateName(siblings[header.parsed.nameIndex], displayedName, role.colors))
             .appendRange(component, header.prefix.length + displayedName.length + 1, Int.MAX_VALUE)
+        RoleColorMotion.register(decorated, NameSpan(namePosition, displayedName.codePointLength(), role.colors))
+        return decorated
     }
+
+    private fun String.codePointLength(): Int = codePointCount(0, length)
 
     private fun MutableComponent.appendRange(source: Component, start: Int, end: Int): MutableComponent {
         var offset = 0

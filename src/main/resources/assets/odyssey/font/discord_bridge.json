@@ -28,6 +28,43 @@
       ]
     },
     {
+      "type": "bitmap",
+      "file": "odyssey:font/reply_spine.png",
+      "ascent": 8,
+      "height": 9,
+      "chars": [
+        "\uF8F5"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "odyssey:font/discord_face.png",
+      "ascent": 7,
+      "height": 7,
+      "chars": [
+        "\uF8F6"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "odyssey:font/guild_flag.png",
+      "ascent": 8,
+      "height": 9,
+      "chars": [
+        "\uF8F7"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "odyssey:font/guild_initials.png",
+      "ascent": 6,
+      "height": 6,
+      "chars": [
+        "\uE100\uE101\uE102\uE103\uE104\uE105\uE106\uE107\uE108\uE109\uE10A\uE10B\uE10C\uE10D\uE10E\uE10F\uE110\uE111",
+        "\uE112\uE113\uE114\uE115\uE116\uE117\uE118\uE119\uE11A\uE11B\uE11C\uE11D\uE11E\uE11F\uE120\uE121\uE122\uE123"
+      ]
+    },
+    {
       "type": "space",
       "advances": {
         "\uF8FD": 1,

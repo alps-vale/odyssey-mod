@@ -27,6 +27,39 @@ smoke does not need the pack. The test uses Wynntils' own encoder to create a
 Stratiformis fixture, then checks Odyssey's decoding and rendering path. Neither
 the JAR nor the pack is bundled in releases.
 
+### Bridge chat in a real client
+
+`ci/reply_lab.py` runs guild chat end to end on your machine with a real client:
+a vanilla 1.21.11 server stands in for Wynncraft, and the backend's dev-only lab
+(`cargo run --example reply_lab` in the backend repository) is the bridge, with
+Discord, Wynncraft and Mojang mocked. `mise run reply-lab-client` launches a
+development client whose only name resolution is a hosts file mapping
+`play.wynncraft.com` to 127.0.0.1, on a non-default port so Minecraft skips SRV
+lookups. Nothing in it can reach the real services.
+
+```sh
+ODYSSEY_DESIGNS=../odyssey-designs python ci/reply_lab.py prepare
+python ci/reply_lab.py server          # terminal 1
+mise run reply-lab-client              # terminal 2, with the backend lab running
+python ci/reply_lab.py scene           # guild lines, Discord messages and replies
+```
+
+`ci/bridge_marks.py` redraws Odyssey's chat marks (the Discord flag and face, the
+guild flag and its initials, and the reply arrow) on Minecraft's pixel grid. The bar
+on a bridged message's wrapped lines is `wynn_rail.png`, tinted in its flag's colour.
+
+`guild`, `vale` and `discord` send single fictional messages;
+`discord Wren "…" --reply-to-player Brannoc` uses Discord's Reply on the bridge's
+webhook post of Brannoc's latest line. Wynncraft's resource pack is only served in
+game, so `prepare` builds a stand-in from the Wynncraft chat glyphs in
+odyssey-designs. It covers rank pills and draws the guild channel tab as the 4px
+rail that live guild chat shows; it does not cover Wynncraft's own rank badges, so
+every in-game author in the scene is linked and shows an Odyssey pill instead. The
+stand-in server wraps long guild lines itself and starts each continuation with that
+rail, as Wynncraft does, so vanilla never wraps them. Odyssey drops vanilla's grey
+system-message marker from guild lines, so it never covers the rail. Screenshots use
+GUI scale 2.
+
 ## Repository configuration
 
 `mise.toml` owns tool versions, commands, and build defaults. Gradle/Loom owns
