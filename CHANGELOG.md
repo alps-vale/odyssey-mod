@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Let rank badges in a Discord gradient or holographic role colour flow along with the sender's name. `/odyssey config animatedRoleColors false` keeps both still.
+
 ## 0.3.16
 
 - Show what a Discord reply answers: a quote line with the original author and the start of their message, above the reply. A reply to something said in game names the player, with their Minecraft head, rather than the bridge.

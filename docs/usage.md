@@ -36,7 +36,7 @@ Messages from Discord start with a small dark blue flag carrying Discord's face,
 
 When someone uses Discord's Reply, the message takes two lines. The first quotes what they answered, with an arrow from the reply's flag: the original author, with a Minecraft head if it was said in game or Discord's face if it was said on Discord, and the start of the original message. The second is the reply itself. This still makes sense after the original has scrolled away. Clicking the quote opens the original on Discord, which for an in-game message is the bridge's copy of it. Hover over the quote to read more of the original. If the original was deleted or never reached game chat, the quote line says so and shows nothing from it.
 
-Sender names in a Discord gradient or holographic role colour slowly flow through that role's colours. Solid colours stay still. Turn the motion off with `/odyssey config animatedRoleColors false`; names keep the same colours, without moving.
+Sender names in a Discord gradient or holographic role colour slowly flow through that role's colours, and so do their rank badges, in step with the name. Solid colours stay still. Turn the motion off with `/odyssey config animatedRoleColors false`; names and badges keep the same colours, without moving.
 
 ## Shared items
 

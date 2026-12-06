@@ -67,7 +67,12 @@ internal object BridgeChatRenderer {
                 RankPillFactory.guildSource(requireNotNull(message.originGuild).prefix) to RankPillFactory.GUILD_FLAG_COLOR
         }
         val header = Component.empty().append(source)
-        role?.let { header.append(RankPillFactory.rank(it)).append(Component.literal(" ")) }
+        val badge = role?.let {
+            val badge = RankPillFactory.badge(it)
+            val start = header.string.codePointCount(0, header.string.length)
+            header.append(badge.component).append(Component.literal(" "))
+            badge.span(start)
+        }
         val nameStart = header.string.codePointCount(0, header.string.length)
         val gradient = rankOverrides && role != null
         val name = if (gradient) RankPillFactory.gradientText(message.author.displayName, requireNotNull(role).colors)
@@ -80,7 +85,8 @@ internal object BridgeChatRenderer {
             .append(Component.literal(message.content).withStyle(Style.EMPTY.withColor(WYNN_AQUA)))
         if (gradient) {
             val length = message.author.displayName.codePointCount(0, message.author.displayName.length)
-            RoleColorMotion.register(result, NameSpan(nameStart, length, requireNotNull(role).colors))
+            val name = NameSpan(nameStart, length, requireNotNull(role).colors)
+            RoleColorMotion.register(result, *listOfNotNull(badge, name).toTypedArray())
         }
         val reply = message.reply ?: return result.also { layouts[it] = BridgeLayout(railColor) }
         val quote = quote(reply, rankOverrides, railColor)
