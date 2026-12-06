@@ -66,10 +66,16 @@ internal object GuildChatDecorator {
         val decorated = component.copy()
         val siblings = decorated.siblings
         val originalName = siblings[parsed.nameIndex]
-        siblings[parsed.rankIndex] = RankPillFactory.rank(presentation.role)
+        val badge = RankPillFactory.badge(presentation.role)
+        siblings[parsed.rankIndex] = badge.component
         siblings[parsed.nameIndex] = decorateName(originalName, parsed.visibleName, presentation.role.colors)
+        val badgeStart = siblings.take(parsed.rankIndex).sumOf { it.string.codePointLength() }
         val nameStart = siblings.take(parsed.nameIndex).sumOf { it.string.codePointLength() }
-        RoleColorMotion.register(decorated, NameSpan(nameStart, parsed.visibleName.codePointLength(), presentation.role.colors))
+        RoleColorMotion.register(
+            decorated,
+            badge.span(badgeStart),
+            NameSpan(nameStart, parsed.visibleName.codePointLength(), presentation.role.colors),
+        )
         return decorated
     }
 
@@ -78,15 +84,17 @@ internal object GuildChatDecorator {
         val rankStart = siblings.take(header.parsed.rankIndex).sumOf { it.string.length }
         val rankEnd = rankStart + siblings[header.parsed.rankIndex].string.length
         val nameStart = siblings.take(header.parsed.nameIndex).sumOf { it.string.length }
-        val beforeName = Component.empty()
-            .appendRange(component, 0, rankStart)
-            .append(RankPillFactory.rank(role))
+        val badge = RankPillFactory.badge(role)
+        val beforeRank = Component.empty().appendRange(component, 0, rankStart)
+        val badgeStart = beforeRank.string.codePointLength()
+        val beforeName = beforeRank
+            .append(badge.component)
             .appendRange(component, rankEnd, nameStart)
         val namePosition = beforeName.string.codePointLength()
         val decorated = beforeName
             .append(decorateName(siblings[header.parsed.nameIndex], displayedName, role.colors))
             .appendRange(component, header.prefix.length + displayedName.length + 1, Int.MAX_VALUE)
-        RoleColorMotion.register(decorated, NameSpan(namePosition, displayedName.codePointLength(), role.colors))
+        RoleColorMotion.register(decorated, badge.span(badgeStart), NameSpan(namePosition, displayedName.codePointLength(), role.colors))
         return decorated
     }
 

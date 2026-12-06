@@ -11,9 +11,9 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * Discord's enhanced role styles as moving sender names. Only colours Discord supplies are used:
- * a gradient role (primary and secondary) or a holographic role (with tertiary) flows through
- * exactly those stops, and a solid role never moves.
+ * Discord's enhanced role styles as moving sender names and rank badges. Only colours Discord
+ * supplies are used: a gradient role (primary and secondary) or a holographic role (with tertiary)
+ * flows through exactly those stops, and a solid role never moves.
  */
 internal object RoleColorMotion {
     /** One full trip of the palette through a name. */
@@ -23,7 +23,7 @@ internal object RoleColorMotion {
     @Volatile
     var enabled: Boolean = true
 
-    private val names = Collections.synchronizedMap(WeakHashMap<Component, List<NameSpan>>())
+    private val names = Collections.synchronizedMap(WeakHashMap<Component, List<MovingSpan>>())
 
     fun animates(colors: RankColors): Boolean = colors.secondary != null
 
@@ -47,12 +47,13 @@ internal object RoleColorMotion {
     /** The resting gradient, identical to [color] at phase zero. */
     fun static(colors: RankColors, index: Int, count: Int): Int = color(colors, index, count, 0)
 
-    /** Marks the sender name in a chat component's first visual line as animated. */
-    fun register(component: Component, span: NameSpan) {
-        if (animates(span.colors)) names[component] = listOf(span)
+    /** Marks the sender's badge and name in a chat component's first visual line as animated. */
+    fun register(component: Component, vararg spans: MovingSpan) {
+        val moving = spans.filter { animates(it.colors) }
+        if (moving.isNotEmpty()) names[component] = moving
     }
 
-    fun spans(component: Component): List<NameSpan>? = names[component]
+    fun spans(component: Component): List<MovingSpan>? = names[component]
 
     fun reset() = names.clear()
 
@@ -66,18 +67,46 @@ internal object RoleColorMotion {
     }
 }
 
-/** A sender name inside one visual chat line, by code-point position on that line. */
-internal data class NameSpan(val start: Int, val length: Int, val colors: RankColors) {
+/** Part of one visual chat line that moves with a role's colours, by code-point position on that line. */
+internal sealed interface MovingSpan {
+    val colors: RankColors
+
+    /** The colour of the code point at [position] at [timeMillis], or null if it is not part of this span. */
+    fun color(position: Int, timeMillis: Long): Int?
+}
+
+/** A sender name: each character takes its place along the role's palette. */
+internal data class NameSpan(val start: Int, val length: Int, override val colors: RankColors) : MovingSpan {
     operator fun contains(position: Int): Boolean = position - start in 0 until length
+
+    override fun color(position: Int, timeMillis: Long): Int? =
+        if (position in this) RoleColorMotion.color(colors, position - start, length, timeMillis) else null
 }
 
 /**
- * A chat line that re-colours its sender names whenever it is drawn, so names move without
- * rebuilding chat. With motion off it draws the line unchanged, in its static colours.
+ * A sender's rank badge: its background moves pixel by pixel in step with the name, and its
+ * label keeps its own colour. [pixels] gives, for each of the badge's code points from [start],
+ * the background pixel it draws, or -1 for the label and spacing.
+ */
+internal class BadgeSpan(
+    private val start: Int,
+    private val pixels: IntArray,
+    private val width: Int,
+    override val colors: RankColors,
+) : MovingSpan {
+    override fun color(position: Int, timeMillis: Long): Int? {
+        val pixel = pixels.getOrNull(position - start)?.takeIf { it >= 0 } ?: return null
+        return RoleColorMotion.color(colors, pixel, width, timeMillis)
+    }
+}
+
+/**
+ * A chat line that re-colours its sender's badge and name whenever it is drawn, so they move
+ * without rebuilding chat. With motion off it draws the line unchanged, in its static colours.
  */
 internal class AnimatedNameLine(
     private val line: FormattedCharSequence,
-    private val names: List<NameSpan>,
+    private val names: List<MovingSpan>,
     private val clock: () -> Long = Util::getMillis,
 ) : FormattedCharSequence {
     override fun accept(sink: FormattedCharSink): Boolean {
@@ -85,10 +114,8 @@ internal class AnimatedNameLine(
         val now = clock()
         var position = 0
         return line.accept { index, style, codePoint ->
-            val name = names.firstOrNull { position in it }
-            val shown = name?.let {
-                style.withColor(RoleColorMotion.color(it.colors, position - it.start, it.length, now))
-            } ?: style
+            val color = names.firstNotNullOfOrNull { it.color(position, now) }
+            val shown = color?.let(style::withColor) ?: style
             position++
             sink.accept(index, shown, codePoint)
         }

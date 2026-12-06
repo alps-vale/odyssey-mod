@@ -134,7 +134,10 @@ class BridgeReplyTest {
     fun `only the sender's gradient moves, never the quoted author or a solid role`() {
         val reply = BridgeChatRenderer.component(frame("server_chat_discord_reply_wynn.json"))
         val message = assertNotNull(assertNotNull(BridgeChatRenderer.layout(reply)).message)
-        val span = assertNotNull(RoleColorMotion.spans(message)).single()
+        val spans = assertNotNull(RoleColorMotion.spans(message))
+        // The sender's badge moves with the name.
+        assertEquals(1, spans.filterIsInstance<BadgeSpan>().size)
+        val span = spans.filterIsInstance<NameSpan>().single()
         assertEquals("Wren", message.string.codePoints().toArray().drop(span.start).take(span.length)
             .joinToString("") { String(Character.toChars(it)) })
         assertEquals(RankColors(0x5865F2, 0x9B84EE), span.colors)

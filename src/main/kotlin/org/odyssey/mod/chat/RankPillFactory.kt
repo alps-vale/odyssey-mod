@@ -56,10 +56,22 @@ internal object RankPillFactory {
     private val discordFont =
         FontDescription.Resource(Identifier.fromNamespaceAndPath("odyssey", "discord_bridge"))
 
-    fun rank(role: RankPresentation): MutableComponent = label(role.label, role.colors)
+    fun rank(role: RankPresentation): MutableComponent = badge(role).component
+
+    /** A sender's rank badge, with what a moving role colour needs to shift its background. */
+    fun badge(role: RankPresentation): Badge = pill(boundedLabel(role.label), role.colors)
 
     fun label(label: String, colors: RankColors): MutableComponent =
-        pill(boundedLabel(label), colors)
+        pill(boundedLabel(label), colors).component
+
+    /**
+     * A rank badge, and for each of its code points the background pixel it draws, or -1 for the
+     * label and spacing, out of [width] gradient pixels.
+     */
+    class Badge(val component: MutableComponent, private val pixels: IntArray, private val width: Int, private val colors: RankColors) {
+        /** The badge's moving background when it starts at code point [start] of its line. */
+        fun span(start: Int): BadgeSpan = BadgeSpan(start, pixels, width, colors)
+    }
 
     /**
      * Discord's flag at the window's edge, where Wynncraft sets its own guild flag. A message
@@ -145,48 +157,43 @@ internal object RankPillFactory {
     }
 
 
-    private fun pill(label: String, colors: RankColors): MutableComponent {
+    private fun pill(label: String, colors: RankColors): Badge {
         val codePoints = label.codePoints().toArray()
         val gradientPixels = codePoints.size * PILL_CELL_WIDTH
-        val firstColor = gradientColor(colors, 0, gradientPixels)
         val result = Component.empty()
-            .append(Component.literal(LEFT).withStyle(Style.EMPTY.withColor(firstColor)))
+        val pixels = mutableListOf<Int>()
+        // Each piece records, per code point, the background pixel it draws (-1 for none).
+        val add = { text: String, style: Style, pixel: Int ->
+            result.append(Component.literal(text).withStyle(style))
+            repeat(text.codePointCount(0, text.length)) { pixels += pixel }
+        }
+        add(LEFT, Style.EMPTY.withColor(gradientColor(colors, 0, gradientPixels)), 0)
         codePoints.forEachIndexed { index, codePoint ->
-            appendBackground(result, colors, index * PILL_CELL_WIDTH, gradientPixels)
+            appendBackground(colors, index * PILL_CELL_WIDTH, gradientPixels, add)
             wynnGlyph(codePoint)?.let { glyph ->
-                result.append(
-                    Component.literal(FOREGROUND + glyph)
-                        .withStyle(Style.EMPTY.withColor(PILL_LABEL_COLOR).withoutShadow()),
-                )
+                add(FOREGROUND + glyph, Style.EMPTY.withColor(PILL_LABEL_COLOR).withoutShadow(), -1)
             }
         }
-        val lastColor = gradientColor(colors, (gradientPixels - 1).coerceAtLeast(0), gradientPixels)
-        return result.append(Component.literal(RIGHT).withStyle(Style.EMPTY.withColor(lastColor)))
+        val last = (gradientPixels - 1).coerceAtLeast(0)
+        add(RIGHT, Style.EMPTY.withColor(gradientColor(colors, last, gradientPixels)), last)
+        return Badge(result, pixels.toIntArray(), gradientPixels, colors)
     }
 
     private fun appendBackground(
-        result: MutableComponent,
         colors: RankColors,
         firstPixel: Int,
         totalPixels: Int,
+        add: (String, Style, Int) -> Unit,
     ) {
         if (colors.secondary == null) {
-            result.append(
-                Component.literal(BACKGROUND).withStyle(Style.EMPTY.withColor(colors.primary)),
-            )
+            add(BACKGROUND, Style.EMPTY.withColor(colors.primary), -1)
             return
         }
         repeat(PILL_CELL_WIDTH) { offset ->
-            val color = gradientColor(colors, firstPixel + offset, totalPixels)
-            result.append(
-                Component.literal(SMOOTH_BACKGROUND)
-                    .withStyle(Style.EMPTY.withFont(pillFont).withColor(color)),
-            )
+            val pixel = firstPixel + offset
+            add(SMOOTH_BACKGROUND, Style.EMPTY.withFont(pillFont).withColor(gradientColor(colors, pixel, totalPixels)), pixel)
         }
-        result.append(
-            Component.literal(SMOOTH_CELL_END)
-                .withStyle(Style.EMPTY.withFont(pillFont)),
-        )
+        add(SMOOTH_CELL_END, Style.EMPTY.withFont(pillFont), -1)
     }
 
     private fun wynnGlyph(codePoint: Int): String? {

@@ -1,13 +1,18 @@
 package org.odyssey.mod.chat
 
+import net.minecraft.SharedConstants
+import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.Style
+import net.minecraft.server.Bootstrap
 import net.minecraft.util.FormattedCharSequence
 import org.odyssey.mod.network.RankColors
+import org.odyssey.mod.network.RankPresentation
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RoleColorMotionTest {
@@ -99,6 +104,36 @@ class RoleColorMotionTest {
 
         RoleColorMotion.enabled = false
         assertEquals(colors(line), colors(animated), "off leaves the static palette untouched")
+    }
+
+    @Test
+    fun `a gradient badge moves with its name and keeps its label still`() {
+        SharedConstants.tryDetectVersion()
+        Bootstrap.bootStrap()
+        for (colors in listOf(gradient, holographic)) {
+            val badge = RankPillFactory.badge(RankPresentation("Navigator", colors))
+            val line = badge.component.visualOrderText
+            var now = 0L
+            val animated = AnimatedNameLine(line, listOf(badge.span(0))) { now }
+            fun colors(sequence: FormattedCharSequence): List<Int?> = buildList {
+                sequence.accept { _, style, _ -> add(style.color?.value); true }
+            }
+            val still = colors(line)
+            // At rest the badge is drawn exactly as built; later its background has moved on.
+            assertEquals(still, colors(animated), "palette $colors")
+            now = RoleColorMotion.PERIOD_MILLIS / 3
+            val moving = colors(animated)
+            assertNotEquals(still, moving, "palette $colors")
+            // The label letters keep their dark ink, and nothing uncoloured gains a colour.
+            for ((index, color) in still.withIndex()) {
+                if (color == null || color == 0x1F2126) assertEquals(color, moving[index], "code point $index")
+            }
+        }
+        // A solid role's badge never moves.
+        val solidBadge = RankPillFactory.badge(RankPresentation("Envoy", solid))
+        val component = Component.literal("solid")
+        RoleColorMotion.register(component, solidBadge.span(0))
+        assertNull(RoleColorMotion.spans(component))
     }
 
     @Test
