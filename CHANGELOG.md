@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.17
 
 - Let rank badges in a Discord gradient or holographic role colour flow along with the sender's name. `/odyssey config animatedRoleColors false` keeps both still.
 
