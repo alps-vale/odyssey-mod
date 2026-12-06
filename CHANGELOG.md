@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.16
 
-- Show what a Discord reply answers: a quote line with the original author and the start of their message, above the reply. A reply to something said in game names the player, with their Minecraft head, rather than the bridge. Needs the matching bridge update.
+- Show what a Discord reply answers: a quote line with the original author and the start of their message, above the reply. A reply to something said in game names the player, with their Minecraft head, rather than the bridge.
 - Click a Discord message to open it on Discord, or a quote to open the original. Minecraft's link settings and confirmation apply.
 - Give Discord and other-guild messages matching flags: a quieter, deeper blue Discord flag with a clearer Discord face, and the other guild's initial instead of `[Vale]`. Like Wynncraft's own guild flag, each flag sits at the window's edge with a bar in its colour down the message's wrapped lines and a reply's quote line, where an arrow rises from the flag to the quote.
 - Keep guild chat's bar clear of Minecraft's grey system-message marker.
