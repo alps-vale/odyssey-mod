@@ -7,7 +7,6 @@ import net.minecraft.client.gui.components.ChatComponent
 import net.minecraft.network.chat.Component
 import net.minecraft.util.FormattedCharSequence
 import org.odyssey.mod.OdysseyDiagnostics
-import org.odyssey.mod.chat.BridgeChatRenderer
 import org.odyssey.mod.chat.ChatBridgeLineWrapping
 import org.odyssey.mod.chat.GuildChatDecorator
 import org.spongepowered.asm.mixin.Mixin
@@ -37,8 +36,7 @@ abstract class ChatComponentMixin {
         initialLines: List<FormattedCharSequence>,
         message: GuiMessage,
         @Local(ordinal = 0) maxWidth: Int,
-    ): List<FormattedCharSequence> = OdysseyDiagnostics.callback("bridge continuation wrapping") {
-        val prefix = BridgeChatRenderer.continuationPrefix(message.content()) ?: return@callback initialLines
-        ChatBridgeLineWrapping.wrap(initialLines, message, Minecraft.getInstance().font, maxWidth, prefix)
+    ): List<FormattedCharSequence> = OdysseyDiagnostics.callback("bridge chat layout") {
+        ChatBridgeLineWrapping.layout(initialLines, message, Minecraft.getInstance().font, maxWidth)
     }
 }

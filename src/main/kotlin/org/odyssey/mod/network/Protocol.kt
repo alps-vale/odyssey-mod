@@ -3,6 +3,7 @@ package org.odyssey.mod.network
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.net.URI
 import java.util.UUID
 
 internal const val PROTOCOL_VERSION = 2
@@ -14,6 +15,7 @@ internal const val MAX_ITEM_NAME_CODE_POINTS = 128
 internal const val MAX_GUILD_BODY_CODE_POINTS = 400
 internal const val MAX_DISCORD_BODY_CODE_POINTS = 2_000
 internal const val MAX_DISCORD_LINES = 8
+internal const val MAX_REPLY_PREVIEW_CODE_POINTS = 200
 internal const val MAX_PRESENTATION_ENTRIES = 4_096
 internal const val MAX_REMOTE_MESSAGE_CODE_POINTS = 256
 internal const val MAX_GUILD_EVENT_NAME_CHARS = 32
@@ -225,6 +227,10 @@ internal sealed interface ServerMessage {
         val author: ChatAuthor,
         val content: String,
         @SerialName("sent_at") val sentAt: String,
+        /** Present when a Discord message used Discord's Reply; only sent to `chat_replies` clients. */
+        val reply: ChatReply? = null,
+        /** Where a bridged Discord message lives; only sent to `discord_links` clients. */
+        @SerialName("discord_message") val discordMessage: DiscordMessageRef? = null,
     ) : ServerMessage
 
     @Serializable
@@ -297,6 +303,33 @@ internal data class ChatAuthor(
     val role: RankPresentation? = null,
     @SerialName("wynn_rank") val wynnRank: String? = null,
 )
+
+/**
+ * The message a Discord reply answers. [source] is where that original was written: in game
+ * (`wynn`, relayed by the bridge webhook, with the player as [author]) or on Discord. All three
+ * fields are absent when the original is not shown in game, for example deleted or never bridged.
+ */
+@Serializable
+internal data class ChatReply(
+    val source: ChatSource? = null,
+    val author: ChatAuthor? = null,
+    val content: String? = null,
+    /** The original on Discord: its own post, or the bridge's webhook copy of in-game chat. */
+    @SerialName("discord_message") val discordMessage: DiscordMessageRef? = null,
+) {
+    val available: Boolean get() = author != null
+}
+
+/** A Discord post the bridge verified, as snowflake IDs; the client builds the link itself. */
+@Serializable
+internal data class DiscordMessageRef(
+    @SerialName("guild_id") val guildId: String,
+    @SerialName("channel_id") val channelId: String,
+    @SerialName("message_id") val messageId: String,
+) {
+    /** Always discord.com, never a server-supplied URL; only valid snowflakes reach here. */
+    fun url(): URI = URI("https", "discord.com", "/channels/$guildId/$channelId/$messageId", null)
+}
 
 internal sealed interface ProtocolFrame {
     data class Text(val text: String) : ProtocolFrame
@@ -435,6 +468,11 @@ internal object ProtocolCodec {
                             message.content.count { it == '\n' } + 1 <= MAX_DISCORD_LINES,
                     ) { "Invalid Discord chat body" }
                 }
+                message.reply?.let { validate(it, message.source) }
+                message.discordMessage?.let {
+                    require(message.source == ChatSource.DISCORD) { "Only Discord messages have a Discord post" }
+                    validate(it)
+                }
             }
             is ServerMessage.PresentationSnapshot -> {
                 require(message.revision >= 0) { "Invalid presentation revision" }
@@ -481,10 +519,7 @@ internal object ProtocolCodec {
 
     private fun validate(author: ChatAuthor) {
         require(author.discordId != null || author.minecraftUuid != null) { "Chat author has no stable identity" }
-        author.discordId?.let {
-            val parsed = it.toULongOrNull()
-            require(parsed != null && parsed != 0uL && parsed.toString() == it) { "Invalid Discord ID" }
-        }
+        author.discordId?.let(::requireSnowflake)
         author.minecraftUuid?.let(::requireUuid)
         require(isSafeRemoteText(author.displayName, MAX_CHAT_DISPLAY_NAME_CODE_POINTS)) {
             "Invalid chat display name"
@@ -493,6 +528,31 @@ internal object ProtocolCodec {
             require(isSafeRemoteText(it, 100)) { "Invalid Wynn rank" }
         }
         author.role?.let(::validate)
+    }
+
+    private fun validate(reply: ChatReply, source: ChatSource) {
+        require(source == ChatSource.DISCORD) { "Only Discord messages can be replies" }
+        require((reply.source != null) == reply.available && (reply.content != null) == reply.available) {
+            "Chat reply must name its original completely or not at all"
+        }
+        reply.author?.let(::validate)
+        reply.content?.let {
+            require(isSafeRemoteText(it, MAX_REPLY_PREVIEW_CODE_POINTS)) { "Invalid reply preview" }
+        }
+        reply.discordMessage?.let {
+            // A missing or unverified original never gets a link either.
+            require(reply.available) { "An unavailable reply has no Discord post" }
+            validate(it)
+        }
+    }
+
+    private fun validate(message: DiscordMessageRef) {
+        listOf(message.guildId, message.channelId, message.messageId).forEach(::requireSnowflake)
+    }
+
+    private fun requireSnowflake(value: String) {
+        val parsed = value.toULongOrNull()
+        require(parsed != null && parsed != 0uL && parsed.toString() == value) { "Invalid Discord ID" }
     }
 
     private fun validate(role: RankPresentation) {

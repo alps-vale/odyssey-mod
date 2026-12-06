@@ -108,6 +108,14 @@ tasks.test {
     systemProperty("odyssey.helper.jar", updateHelperJar.get().archiveFile.get().asFile.absolutePath)
 }
 
+// Fixed by the local bridge lab's fictional cast; see ci/reply_lab.py.
+val replyLabPlayer = "Odyssey_Scout"
+val replyLabPlayerUuid = "5c0a7000-0000-4000-8000-00000000000a"
+val replyLabServerPort = 25599 // Not 25565: Minecraft only looks up SRV records on the default port.
+val replyLabBridgePort = 47820
+val replyLabMojangPort = 47821
+val replyLabHosts = layout.buildDirectory.file("reply-lab/hosts")
+
 val itemSmoke = sourceSets.create("itemSmoke") {
     compileClasspath += sourceSets.main.get().compileClasspath + sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().runtimeClasspath
@@ -124,6 +132,30 @@ loom {
             source(itemSmoke)
             runDir("build/item-smoke")
             vmArg("-Dodyssey.itemSmoke.output=" + layout.buildDirectory.file("item-smoke/tooltip.png").get().asFile.absolutePath)
+        }
+        // A real client wired to `ci/reply_lab.py`: a local server stands in for Wynncraft and a
+        // local bridge with a Mojang mock answers auth. The hosts file is the JVM's only resolver,
+        // so nothing in this client can reach Wynncraft, Mojang or the production bridge.
+        register("replyLab") {
+            client()
+            runDir("build/reply-lab/client")
+            programArgs("--username", replyLabPlayer, "--uuid", replyLabPlayerUuid)
+            programArgs("--quickPlayMultiplayer", "play.wynncraft.com:$replyLabServerPort")
+            vmArg("-Djdk.net.hosts.file=" + replyLabHosts.get().asFile.absolutePath)
+            vmArg("-Dodyssey.backend_url=http://127.0.0.1:$replyLabBridgePort")
+            listOf("session", "services", "profiles").forEach {
+                vmArg("-Dminecraft.api.$it.host=http://127.0.0.1:$replyLabMojangPort")
+            }
+        }
+    }
+}
+
+tasks.named("runReplyLab") {
+    doFirst {
+        check(developmentBuild.get()) { "Run the reply lab through `mise run reply-lab-client`" }
+        replyLabHosts.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText("127.0.0.1 play.wynncraft.com\n127.0.0.1 localhost\n")
         }
     }
 }

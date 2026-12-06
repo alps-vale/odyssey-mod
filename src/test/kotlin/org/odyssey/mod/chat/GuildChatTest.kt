@@ -201,11 +201,11 @@ class GuildChatTest {
         )
         assertTrue('\uF8F2' in BridgeChatRenderer.componentForDisplay(discord).string)
         assertTrue('\uF8F2' !in BridgeChatRenderer.componentForDisplay(discord).string)
-        assertNotNull(BridgeChatRenderer.continuationPrefix(rendered))
+        assertNotNull(BridgeChatRenderer.layout(rendered))
 
         BridgeChatRenderer.reset()
 
-        assertNull(BridgeChatRenderer.continuationPrefix(rendered))
+        assertNull(BridgeChatRenderer.layout(rendered))
         assertTrue('\uF8F2' in BridgeChatRenderer.componentForDisplay(discord).string)
     }
 
@@ -393,11 +393,7 @@ class GuildChatTest {
             ),
         )
         assertEquals(1, rendered.string.count { it == '\n' })
-        assertTrue(
-            assertNotNull(BridgeChatRenderer.continuationPrefix(rendered))
-                .string.codePoints()
-                .anyMatch { it >= 0xE000 },
-        )
+        assertEquals(RankPillFactory.GUILD_FLAG_COLOR, assertNotNull(BridgeChatRenderer.layout(rendered)).railColor)
         val discord = BridgeChatRenderer.component(
             ServerMessage.Chat(
                 PROTOCOL_VERSION,
@@ -416,13 +412,13 @@ class GuildChatTest {
         assertTrue(discord.string.contains('\uF8F2'))
         assertTrue(!discord.string.contains('\uE004'))
         assertTrue("DISCORD" !in discord.string)
+        // Discord's flag at the edge, where guild chat's own flag goes; a continuation gets its bar.
         assertEquals(
             "\uF8FE\uF8FE\uF8FE\uF8FE\uF8F2\uF8FD\uF8FD",
             RankPillFactory.discordSource().string,
         )
         assertEquals(
-            "\uF8FE\uF8FE\uF8FE\uF8FE\uF8F3" +
-                "\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD\uF8FD",
+            "\uF8FE\uF8FE\uF8FE\uF8FE\uF8F3" + "\uF8FD".repeat(10),
             RankPillFactory.discordSource(continuation = true).string,
         )
     }

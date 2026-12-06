@@ -55,6 +55,8 @@ internal object GuildChatDecorator {
         val originalName = siblings[parsed.nameIndex]
         siblings[parsed.rankIndex] = RankPillFactory.rank(presentation.role)
         siblings[parsed.nameIndex] = decorateName(originalName, parsed.visibleName, presentation.role.colors)
+        val nameStart = siblings.take(parsed.nameIndex).sumOf { it.string.codePointLength() }
+        RoleColorMotion.register(decorated, NameSpan(nameStart, parsed.visibleName.codePointLength(), presentation.role.colors))
         return decorated
     }
 
@@ -63,13 +65,19 @@ internal object GuildChatDecorator {
         val rankStart = siblings.take(header.parsed.rankIndex).sumOf { it.string.length }
         val rankEnd = rankStart + siblings[header.parsed.rankIndex].string.length
         val nameStart = siblings.take(header.parsed.nameIndex).sumOf { it.string.length }
-        return Component.empty()
+        val beforeName = Component.empty()
             .appendRange(component, 0, rankStart)
             .append(RankPillFactory.rank(role))
             .appendRange(component, rankEnd, nameStart)
+        val namePosition = beforeName.string.codePointLength()
+        val decorated = beforeName
             .append(decorateName(siblings[header.parsed.nameIndex], displayedName, role.colors))
             .appendRange(component, header.prefix.length + displayedName.length + 1, Int.MAX_VALUE)
+        RoleColorMotion.register(decorated, NameSpan(namePosition, displayedName.codePointLength(), role.colors))
+        return decorated
     }
+
+    private fun String.codePointLength(): Int = codePointCount(0, length)
 
     private fun MutableComponent.appendRange(source: Component, start: Int, end: Int): MutableComponent {
         var offset = 0

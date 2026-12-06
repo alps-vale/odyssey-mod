@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Show what a Discord reply answers: a quote line with the original author and the start of their message, above the reply. A reply to something said in game names the player, with their Minecraft head, rather than the bridge. Needs the matching bridge update.
+- Click a Discord message to open it on Discord, or a quote to open the original. Minecraft's link settings and confirmation apply.
+- Give Discord and other-guild messages matching flags: a quieter, deeper blue Discord flag with a clearer Discord face, and the other guild's initial instead of `[Vale]`. Like Wynncraft's own guild flag, each flag sits at the window's edge with a bar in its colour down the message's wrapped lines, and a reply's arrow rises from its flag to the quote.
+- Let gradient and holographic Discord role colours flow through sender names. Turn this off with `/odyssey config animatedRoleColors false`.
+
 ## 0.3.15
 
 - Restore shared item previews in guild chat with Wynntils 4.2.17 and 4.2.18. Earlier supported versions still work.

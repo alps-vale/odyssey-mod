@@ -1,9 +1,14 @@
 package org.odyssey.mod.chat
 
+import net.minecraft.SharedConstants
+import net.minecraft.client.StringSplitter
+import net.minecraft.network.chat.FormattedText
 import net.minecraft.network.chat.Style
+import net.minecraft.server.Bootstrap
 import net.minecraft.util.FormattedCharSequence
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class ChatBridgeLineWrappingTest {
@@ -40,6 +45,43 @@ class ChatBridgeLineWrappingTest {
         )
 
         assertSame(initial, result)
+    }
+
+    @Test
+    fun `a soft wrap and a newline both continue beside the bar without vanilla's indent`() {
+        SharedConstants.tryDetectVersion()
+        Bootstrap.bootStrap()
+        // Six pixels a character: "aaaa bbbb" needs 54, so at 40 it wraps after "aaaa", then breaks at
+        // the newline. Vanilla would indent only "bbbb", so the two continuations would not line up.
+        val splitter = StringSplitter { _, _ -> 6f }
+        val text = FormattedText.of("aaaa bbbb\ncccc")
+        val lines = ChatBridgeLineWrapping.split(text, 40, splitter, chatColors = true)
+        assertEquals(listOf("aaaa", "bbbb", "cccc"), lines.map(::textOf))
+
+        val result = ChatBridgeLineWrapping.addContinuationPrefixes(
+            lines,
+            maxWidth = 52,
+            prefixWidth = 12,
+            wrapAtWidth = { width -> ChatBridgeLineWrapping.split(text, width, splitter, chatColors = true) },
+            prefix = sequence("| "),
+        )
+        assertEquals(listOf("aaaa", "| bbbb", "| cccc"), result.map(::textOf))
+
+        // As in vanilla chat, a legacy colour code applies only while Chat Colors is on.
+        val coded = FormattedText.of("\u00A7cred")
+        assertEquals(0xFF5555, firstColor(ChatBridgeLineWrapping.split(coded, 100, splitter, chatColors = true).single()))
+        val plain = ChatBridgeLineWrapping.split(coded, 100, splitter, chatColors = false).single()
+        assertEquals("red", textOf(plain))
+        assertNull(firstColor(plain))
+    }
+
+    private fun firstColor(sequence: FormattedCharSequence): Int? {
+        var color: Int? = null
+        sequence.accept { _, style, _ ->
+            color = style.color?.value
+            false
+        }
+        return color
     }
 
     private fun sequence(text: String): FormattedCharSequence =

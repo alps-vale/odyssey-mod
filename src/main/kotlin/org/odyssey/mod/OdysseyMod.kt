@@ -21,6 +21,7 @@ import org.odyssey.mod.chat.BridgeChatRenderer
 import org.odyssey.mod.chat.OdysseyNotifications
 import org.odyssey.mod.chat.GuildChatDecorator
 import org.odyssey.mod.chat.GuildEventActors
+import org.odyssey.mod.chat.RoleColorMotion
 import org.odyssey.mod.item.ItemSharing
 import net.minecraft.network.chat.Component
 import org.odyssey.mod.network.BackendOrigin
@@ -54,8 +55,10 @@ object OdysseyMod : ClientModInitializer {
                 OdysseySetting.AUTO_CONNECT, OdysseySetting.BRIDGE_VISIBLE -> bridge.updateConfig(next)
                 OdysseySetting.DISCORD_RANK_OVERRIDES -> GuildChatDecorator.enabled = next.discordRankOverrides
                 OdysseySetting.CHECK_UPDATES -> updater.setChecks(next.checkUpdates)
+                OdysseySetting.ANIMATED_ROLE_COLORS -> RoleColorMotion.enabled = next.animatedRoleColors
             }
         }
+        RoleColorMotion.enabled = config.animatedRoleColors
         updater = OdysseyUpdater(version, config, notify = { notice ->
             Minecraft.getInstance().execute { updateNotices.addLast(notice) }
         })
@@ -212,6 +215,7 @@ object OdysseyMod : ClientModInitializer {
 
     private fun resetVisualState() {
         BridgeChatRenderer.reset()
+        RoleColorMotion.reset()
     }
 
     private fun commandUsesPill(): Boolean =

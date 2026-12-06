@@ -14,6 +14,7 @@ internal data class OdysseyConfig(
     val bridgeVisible: Boolean = true,
     val discordRankOverrides: Boolean = true,
     val checkUpdates: Boolean = true,
+    val animatedRoleColors: Boolean = true,
 ) {
     companion object {
         private val json = Json { prettyPrint = true; encodeDefaults = true; ignoreUnknownKeys = true }

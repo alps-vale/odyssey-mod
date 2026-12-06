@@ -9,6 +9,7 @@ internal enum class OdysseySetting(
     BRIDGE_VISIBLE("bridgeVisible", { it.bridgeVisible }, { config, value -> config.copy(bridgeVisible = value) }),
     DISCORD_RANK_OVERRIDES("discordRankOverrides", { it.discordRankOverrides }, { config, value -> config.copy(discordRankOverrides = value) }),
     CHECK_UPDATES("checkUpdates", { it.checkUpdates }, { config, value -> config.copy(checkUpdates = value) }),
+    ANIMATED_ROLE_COLORS("animatedRoleColors", { it.animatedRoleColors }, { config, value -> config.copy(animatedRoleColors = value) }),
 }
 
 /** Client-thread owner of live settings. */
