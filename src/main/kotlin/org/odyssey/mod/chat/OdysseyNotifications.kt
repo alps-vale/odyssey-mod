@@ -97,6 +97,14 @@ internal object OdysseyNotifications {
     fun update(update: UpdateNotice, usePill: Boolean): Component {
         val result = notice(update.text, if (update.warning) WARNING else FROST, usePill).copy()
         val action = when (val requested = update.action) {
+            UpdateNotice.Action.AskFirst -> action(
+                "Ask first", ClickEvent.RunCommand("/odyssey update auto off"),
+                "Cancel this update and ask before future downloads",
+            )
+            is UpdateNotice.Action.Notes -> action(
+                "What's new", ClickEvent.OpenUrl(URI.create(UpdateManifest.RELEASES + "tag/v" + requested.version)),
+                "Read the release notes for Odyssey ${requested.version}",
+            )
             is UpdateNotice.Action.Download -> action(
                 "Download", ClickEvent.RunCommand("/odyssey update download ${requested.version}"),
                 "Download Odyssey ${requested.version}; installs when Minecraft closes",

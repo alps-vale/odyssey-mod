@@ -55,6 +55,7 @@ object OdysseyMod : ClientModInitializer {
                 OdysseySetting.AUTO_CONNECT, OdysseySetting.BRIDGE_VISIBLE -> bridge.updateConfig(next)
                 OdysseySetting.DISCORD_RANK_OVERRIDES -> GuildChatDecorator.enabled = next.discordRankOverrides
                 OdysseySetting.CHECK_UPDATES -> updater.setChecks(next.checkUpdates)
+                OdysseySetting.AUTO_UPDATE -> updater.setAutomatic(next.autoUpdate)
                 OdysseySetting.ANIMATED_ROLE_COLORS -> RoleColorMotion.enabled = next.animatedRoleColors
             }
         }
@@ -107,7 +108,7 @@ object OdysseyMod : ClientModInitializer {
                             literal("update")
                                 .executes { context ->
                                     context.source.sendFeedback(
-                                        OdysseyNotifications.update(UpdateNotice(updater.status), commandUsesPill()),
+                                        OdysseyNotifications.update(updater.status, commandUsesPill()),
                                     )
                                     Command.SINGLE_SUCCESS
                                 }
@@ -117,6 +118,11 @@ object OdysseyMod : ClientModInitializer {
                                         updater.download(StringArgumentType.getString(context, "version"))
                                         Command.SINGLE_SUCCESS
                                     }))
+                                .then(
+                                    literal("auto")
+                                        .then(literal("on").executes { SettingsCommands.set(it.source, settings, OdysseySetting.AUTO_UPDATE, true) })
+                                        .then(literal("off").executes { SettingsCommands.set(it.source, settings, OdysseySetting.AUTO_UPDATE, false) }),
+                                )
                                 .then(
                                     literal("checks")
                                         .then(literal("on").executes { SettingsCommands.set(it.source, settings, OdysseySetting.CHECK_UPDATES, true) })

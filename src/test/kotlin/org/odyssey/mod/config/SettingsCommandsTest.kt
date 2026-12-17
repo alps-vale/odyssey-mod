@@ -34,7 +34,7 @@ class SettingsCommandsTest {
             .get().list.map { it.text }
 
         assertEquals(
-            listOf("animatedRoleColors", "autoConnect", "bridgeVisible", "checkUpdates", "discordRankOverrides"),
+            listOf("animatedRoleColors", "autoConnect", "autoUpdate", "bridgeVisible", "checkUpdates", "discordRankOverrides"),
             complete("odyssey config "),
         )
         assertEquals(listOf("false", "true"), complete("odyssey config bridgeVisible "))
@@ -42,17 +42,18 @@ class SettingsCommandsTest {
         dispatcher.execute("odyssey config bridgeVisible false", source)
         dispatcher.execute("odyssey config discordRankOverrides false", source)
         dispatcher.execute("odyssey config checkUpdates false", source)
+        dispatcher.execute("odyssey config autoUpdate false", source)
         dispatcher.execute("odyssey config animatedRoleColors false", source)
         assertEquals(
-            OdysseyConfig(bridgeVisible = false, discordRankOverrides = false, checkUpdates = false, animatedRoleColors = false),
+            OdysseyConfig(bridgeVisible = false, discordRankOverrides = false, checkUpdates = false, autoUpdate = false, animatedRoleColors = false),
             OdysseyConfig.load(path),
         )
         dispatcher.execute("odyssey config checkUpdates false", source)
-        assertEquals(4, writes, "unchanged settings do not rewrite disk or reapply runtime effects")
+        assertEquals(5, writes, "unchanged settings do not rewrite disk or reapply runtime effects")
         assertEquals(
             listOf(
                 OdysseySetting.BRIDGE_VISIBLE, OdysseySetting.DISCORD_RANK_OVERRIDES,
-                OdysseySetting.CHECK_UPDATES, OdysseySetting.ANIMATED_ROLE_COLORS,
+                OdysseySetting.CHECK_UPDATES, OdysseySetting.AUTO_UPDATE, OdysseySetting.ANIMATED_ROLE_COLORS,
             ),
             applied,
         )

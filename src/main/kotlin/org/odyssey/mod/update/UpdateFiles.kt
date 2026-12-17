@@ -14,9 +14,12 @@ internal interface UpdateFiles {
     val canDownload: Boolean
     fun latest(manual: Boolean): VerifiedUpdate?
     fun pending(): VerifiedUpdate?
+    fun wasRolledBack(): Boolean
     fun consumeInstalledVersion(): String?
     fun missing(release: VerifiedUpdate): String?
-    fun download(release: VerifiedUpdate, canCommit: () -> Boolean): Boolean
+    /** Returns the transaction owned by the launched helper, or null on cancellation. */
+    fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String?
+    fun cancel(transaction: String)
 }
 
 internal class FabricUpdateFiles : UpdateFiles {
@@ -25,6 +28,8 @@ internal class FabricUpdateFiles : UpdateFiles {
     private val cache by lazy { UpdateCache(OdysseyConfig.directory.resolve("updates")) }
     private val transport = UpdateTransport()
     override val canDownload get() = target != null
+    override fun wasRolledBack() = target?.let(UpdateApplier::wasRolledBack) == true
+    override fun cancel(transaction: String) = UpdateApplier.cancel(requireNotNull(target), transaction)
 
     override fun latest(manual: Boolean): VerifiedUpdate? {
         val (bytes, signature) = cache.read(manual) {
@@ -59,21 +64,21 @@ internal class FabricUpdateFiles : UpdateFiles {
         loader.allMods.associate { it.metadata.id to it.metadata.version.friendlyString } +
             ("java" to Runtime.version().feature().toString()))
 
-    override fun download(release: VerifiedUpdate, canCommit: () -> Boolean): Boolean {
+    override fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String? {
         val jar = requireNotNull(target) { "This instance needs a manual update." }
         val pending = pending()
         if (pending == null) {
             if (!UpdateStager.stage(jar, release.manifest, release.bytes, release.signature, transport,
-                    { UpdateCompatibility.verifyMetadata(it, release.manifest) }, canCommit)) return false
+                    { UpdateCompatibility.verifyMetadata(it, release.manifest) }, canCommit)) return null
         } else require(pending.manifest == release.manifest && pending.bytes.contentEquals(release.bytes) &&
             pending.signature.contentEquals(release.signature)) { "The pending update changed. Check again." }
-        if (!canCommit()) return false
-        UpdateApplier.acknowledgeRollback(jar)
-        launchHelper(jar)
-        return true
+        if (!background) UpdateApplier.acknowledgeRollback(jar)
+        val transaction = UpdateApplier.load(UpdateApplier.directory(jar).resolve("pending.properties")).getProperty("transactionId")
+        launchHelper(jar, transaction)
+        return transaction
     }
 
-    private fun launchHelper(jar: Path) {
+    private fun launchHelper(jar: Path, transaction: String) {
         val directory = UpdateApplier.directory(jar)
         UpdateApplier.validatePaths(jar, directory)
         val helper = directory.resolve("helper.jar")
@@ -89,7 +94,7 @@ internal class FabricUpdateFiles : UpdateFiles {
             if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java")
         ProcessBuilder(java.toString(), "-jar", helper.toString(), jar.toString(),
             process.pid().toString(), start.toString(),
-            UpdateApplier.load(directory.resolve("pending.properties")).getProperty("transactionId"))
+            transaction)
             .redirectOutput(ProcessBuilder.Redirect.appendTo(directory.resolve("helper.log").toFile()))
             .redirectErrorStream(true).start()
     }

@@ -12,11 +12,13 @@ import kotlin.random.Random
 internal data class UpdateNotice(val text: String, val action: Action? = null, val warning: Boolean = false) {
     sealed interface Action {
         data class Download(val version: String) : Action
+        data object AskFirst : Action
+        data class Notes(val version: String) : Action
         data object Releases : Action
     }
 }
 
-/** Checks only offer releases. Downloading always requires an explicit user action. */
+/** Only background checks can auto-install. Manual checks always leave the choice to the player. */
 internal class OdysseyUpdater(
     private val version: String,
     config: OdysseyConfig,
@@ -33,18 +35,23 @@ internal class OdysseyUpdater(
     private var candidate: VerifiedUpdate? = null
     private val announced = mutableSetOf<String>()
     @Volatile private var checksEnabled = config.checkUpdates
+    @Volatile private var automatic = config.autoUpdate
+    private val shouldInstall get() = checksEnabled && automatic
+    // A helper started in this game is waiting for exit. A journal found at startup needs a retry.
+    @Volatile private var readyVersion: String? = null
+    private var automaticTransaction: String? = null
     @Volatile private var closed = false
-    @Volatile var status = "Updates have not been checked yet."
+    @Volatile var status = UpdateNotice("Running v$version. No checks yet.")
         private set
 
     fun start() = submit(false, automaticRun = true) {
         val pending = files.pending()
         if (pending != null) {
-            status = "The last update was not installed. Click Download to retry."
-            notify(UpdateNotice(status, UpdateNotice.Action.Download(pending.manifest.version()), true))
+            status = UpdateNotice("The last update didn't install. Try again?", UpdateNotice.Action.Download(pending.manifest.version()), true)
+            notify(status)
         } else {
             if (files.consumeInstalledVersion() == version)
-                notify(UpdateNotice("Odyssey $version is installed."))
+                notify(UpdateNotice("Updated to v$version.", UpdateNotice.Action.Notes(version)))
             if (checksEnabled) checkRelease(false)
         }
     }
@@ -53,21 +60,24 @@ internal class OdysseyUpdater(
 
     /** A chat button includes its offered version, so stale buttons cannot select another release. */
     fun download(expectedVersion: String? = null) = submit(true) {
+        synchronized(scheduling) {
+            readyVersion?.let { staged ->
+                if (!matchesOffer(expectedVersion, staged)) return@submit
+                // Explicit approval keeps this install even if automatic updates are later disabled.
+                automaticTransaction = null
+                status = status.copy(action = null)
+                return@submit notify(status)
+            }
+        }
         if (!files.canDownload) {
             notify(UpdateNotice("This instance needs a manual update.", UpdateNotice.Action.Releases))
             return@submit
         }
         val pending = files.pending()
-        if (pending == null && candidate == null) checkRelease(true)
+        if (pending == null && candidate == null) checkRelease(true, offer = false)
         val release = pending ?: candidate
-        if (release == null) {
-            notify(UpdateNotice("No compatible update is available."))
-            return@submit
-        }
-        if (expectedVersion != null && release.manifest.version() != expectedVersion) {
-            notify(UpdateNotice("That update offer has changed. Run /odyssey update check for the current version."))
-            return@submit
-        }
+        if (release == null) return@submit
+        if (!matchesOffer(expectedVersion, release.manifest.version())) return@submit
         val missing = files.missing(release)
         if (missing != null) {
             notify(UpdateNotice("Odyssey ${release.manifest.version()} needs $missing. Update your instance first.",
@@ -75,18 +85,64 @@ internal class OdysseyUpdater(
             return@submit
         }
         notify(UpdateNotice("Downloading Odyssey ${release.manifest.version()}…"))
-        if (files.download(release) { !closed }) {
-            status = "Odyssey ${release.manifest.version()} will install when Minecraft closes."
-            notify(UpdateNotice(status))
+        stage(release, background = false)
+    }
+
+    private fun matchesOffer(expected: String?, actual: String): Boolean {
+        if (expected == null || expected == actual) return true
+        notify(UpdateNotice("That update offer has changed. Run /odyssey update check for the current version."))
+        return false
+    }
+
+    private fun stage(release: VerifiedUpdate, background: Boolean) {
+        val transaction = files.download(release, background) { !closed && (!background || shouldInstall) } ?: return
+        synchronized(scheduling) {
+            if (background) automaticTransaction = transaction
+            readyVersion = release.manifest.version()
+            status = UpdateNotice("v${release.manifest.version()} installs when Minecraft closes.",
+                if (background) UpdateNotice.Action.AskFirst else null)
+            // Opting out just after the journal was committed must still stop the helper.
+            if (background && !shouldInstall) cancelAutomatic()
+            else if (!closed) notify(status)
         }
     }
 
-    fun setChecks(enabled: Boolean) {
+    fun setChecks(enabled: Boolean) = synchronized(scheduling) {
         checksEnabled = enabled
-        synchronized(scheduling) { nextCheck?.cancel(false); nextCheck = null }
-        if (enabled) submit(false, queue = true, automaticRun = true) {
-            if (checksEnabled) checkRelease(false)
+        nextCheck?.cancel(false)
+        nextCheck = null
+        if (enabled) checkSoon() else cancelAutomatic()
+    }
+
+    fun setAutomatic(enabled: Boolean) = synchronized(scheduling) {
+        automatic = enabled
+        when {
+            !enabled && automaticTransaction != null -> cancelAutomatic()
+            !enabled -> notify(UpdateNotice("You'll be asked before each download."))
+            !checksEnabled -> notify(UpdateNotice("To start auto updates, run /odyssey update checks on."))
+            else -> {
+                notify(UpdateNotice("Automatic updates on."))
+                checkSoon()
+            }
         }
+    }
+
+    private fun checkSoon() = submit(false, queue = true, automaticRun = true) {
+        if (checksEnabled) checkRelease(false)
+    }
+
+    private fun cancelAutomatic() {
+        val transaction = automaticTransaction ?: return
+        try {
+            files.cancel(transaction)
+            automaticTransaction = null
+            readyVersion = null
+            status = UpdateNotice(if (checksEnabled) "Update cancelled. We'll ask next time." else "Update cancelled.")
+        } catch (error: Exception) {
+            OdysseyDiagnostics.logger.warn("[Odyssey Mod] Could not cancel pending update", error)
+            status = UpdateNotice("Couldn't cancel this update. It may still install on exit.", warning = true)
+        }
+        notify(status)
     }
 
     fun stop() {
@@ -98,33 +154,39 @@ internal class OdysseyUpdater(
         }
     }
 
-    private fun checkRelease(manual: Boolean) {
-        val pending = files.pending()
-        if (pending != null) {
-            if (manual) notify(UpdateNotice("Odyssey ${pending.manifest.version()} is already downloaded. Click Download to retry installation.",
-                UpdateNotice.Action.Download(pending.manifest.version())))
+    private fun checkRelease(manual: Boolean, offer: Boolean = true) {
+        if (readyVersion != null || files.pending() != null) {
+            if (manual) notify(status)
             return
         }
         val release = files.latest(manual) ?: return
         candidate = null
-        if (!UpdateCompatibility.newer(release.manifest.version(), version)) {
-            status = "Odyssey is up to date."
-            if (manual) notify(UpdateNotice(status))
+        val latest = release.manifest.version()
+        if (!UpdateCompatibility.newer(latest, version)) {
+            status = UpdateNotice("v$version is up to date.")
+            if (manual) notify(status)
             return
         }
         val missing = files.missing(release)
         if (missing != null) {
-            status = "Odyssey ${release.manifest.version()} needs $missing. Update your instance first."
-            if (manual) notify(UpdateNotice(status, UpdateNotice.Action.Releases, true))
+            status = UpdateNotice("v$latest needs $missing. Update your instance first.", UpdateNotice.Action.Releases, true)
+            if (manual) notify(status)
             return
         }
         candidate = release
-        status = "Odyssey ${release.manifest.version()} is available."
-        if (!manual && (!checksEnabled || release.manifest.version() in announced)) return
-        if (closed) return
-        announced.add(release.manifest.version())
-        notify(UpdateNotice(status, if (files.canDownload) UpdateNotice.Action.Download(release.manifest.version())
-            else UpdateNotice.Action.Releases))
+        if (closed || (!manual && !checksEnabled)) return
+        val rollback = files.canDownload && files.wasRolledBack()
+        if (!manual && shouldInstall && files.canDownload && !rollback) {
+            status = UpdateNotice("Downloading v$latest…")
+            stage(release, background = true)
+            if (readyVersion == null && !closed) status = UpdateNotice("v$latest is available.", UpdateNotice.Action.Download(latest))
+            return
+        }
+        status = UpdateNotice(
+            if (rollback) "Updates paused after rollback. v$latest available." else "v$latest is available.",
+            if (files.canDownload) UpdateNotice.Action.Download(latest) else UpdateNotice.Action.Releases,
+        )
+        if (offer && (announced.add(latest) || manual)) notify(status)
     }
 
     private fun scheduleNext() = synchronized(scheduling) {
@@ -154,8 +216,8 @@ internal class OdysseyUpdater(
                 } catch (error: Exception) {
                     if (automaticRun) failures++
                     OdysseyDiagnostics.logger.warn("[Odyssey Mod] Update operation failed", error)
-                    status = "Couldn't check or download the update. Your installed JAR is unchanged; try again."
-                    if (manual && !closed) notify(UpdateNotice(status, UpdateNotice.Action.Releases, true))
+                    status = UpdateNotice("Update failed. Still on v$version. Try again later.", UpdateNotice.Action.Releases, true)
+                    if (manual && !closed) notify(status)
                 } finally {
                     queued.decrementAndGet()
                     if (automaticRun) scheduleNext()

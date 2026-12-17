@@ -24,7 +24,10 @@ public final class UpdateApplier {
                     throw new IOException("Game process identity changed");
                 parent.get().onExit().get(7, TimeUnit.DAYS);
             }
-            apply(target, UpdateManifest.releaseKey(), args[3]);
+            // A cancelled helper must not compete for a new helper's lock. apply checks again under lock.
+            Path journal = directory(target).resolve("pending.properties");
+            if (Files.exists(journal) && args[3].equals(load(journal).getProperty("transactionId")))
+                apply(target, UpdateManifest.releaseKey(), args[3]);
         } catch (Exception error) {
             System.err.println("Odyssey update not installed: " + error.getClass().getSimpleName());
             System.exit(1);
@@ -33,6 +36,20 @@ public final class UpdateApplier {
 
     public static Path directory(Path target) {
         return target.resolveSibling(".odyssey-update");
+    }
+
+    /** Invalidate only the waiting helper's transaction. Other instances may share this folder. */
+    public static void cancel(Path target, String transaction) throws IOException {
+        var directory = directory(target);
+        validatePaths(target, directory);
+        try (var channel = FileChannel.open(directory.resolve("lock"), StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE); var lock = channel.tryLock()) {
+            if (lock == null) throw new IOException("Another updater owns this transaction");
+            Path journal = directory.resolve("pending.properties");
+            if (!Files.exists(journal) || !transaction.equals(load(journal).getProperty("transactionId"))) return;
+            Files.delete(journal);
+            Files.deleteIfExists(directory.resolve("pending.jar"));
+        }
     }
 
     public static void apply(Path target, java.security.PublicKey key) throws Exception {
