@@ -23,6 +23,7 @@ In Minecraft:
 - `/odyssey online [page]` shows online Alps and Vale members, their guilds, and connected Odyssey versions.
 - `/odyssey reconnect` retries the connection immediately.
 - `/odyssey update` shows update status. `/odyssey update check` checks for a new release, and `/odyssey update download` downloads it for installation when Minecraft closes.
+- `/odyssey update auto off` asks before downloading. Use `/odyssey update auto on` to resume automatic downloads.
 - `/odyssey update checks on` or `off` turns automatic update checks on or off.
 - `/odyssey config` lists settings. `/odyssey config <setting>` shows a value, and `/odyssey config <setting> <true|false>` changes it. Tab completes both the setting names and values.
 
@@ -55,18 +56,22 @@ When the player can be confirmed, including through a nickname, the action posts
 
 ## Updates
 
-Odyssey checks for stable releases at startup and about every 30 minutes while Minecraft is running. A new version gets one chat prompt. Click **Download** or run `/odyssey update download`; no update JAR is downloaded or installed without your approval. The update installs after Minecraft closes.
+Starting with 0.3.18, Odyssey checks for stable releases at startup and about every 30 minutes while you play. It downloads compatible updates in the background by default. You'll see a single message when one is ready. Keep playing as long as you like. The update installs when you quit Minecraft completely. Rejoining a server leaves the game running.
 
-Use `/odyssey update checks off` to disable automatic checks. The setting is saved, and manual checks and downloads still work.
+Next time you play, click **What's new** to read the release notes for your installed version.
+
+- Click **Ask first** or use `/odyssey update auto off` to cancel an automatic update before quitting. Future releases get a **Download** button instead.
+- Use `/odyssey update checks off` to stop background checks and cancel any automatic update. Turn checks back on with `/odyssey update checks on`. Odyssey remembers your download preference separately.
+- You can always check and download manually. Updates you explicitly requested still install when you quit.
 
 Checks fetch only public release metadata, without account identifiers, and back off if the release host is unavailable. Updates work on Windows, Linux, and macOS, and Odyssey verifies the release signature, JAR, and required dependencies before replacing the installed mod.
 
-If an update fails, run `/odyssey update download` to retry. To roll back, close Minecraft and copy `mods/.odyssey-update/previous.jar` over the installed Odyssey JAR. If Minecraft can't start at all, close it and replace the Odyssey JAR manually.
+If an update fails, run `/odyssey update download` to retry. To roll back, close Minecraft and copy `mods/.odyssey-update/previous.jar` over the installed Odyssey JAR. On versions with rollback detection, automatic installation pauses until you request a download. If Minecraft can't start at all, close it and replace the Odyssey JAR manually.
 
 ## Settings
 
 Use `/odyssey config` to change settings while playing. Changes take effect immediately and are saved in `config/odyssey/config.json`. For example, `/odyssey config bridgeVisible false` hides incoming bridge messages without disconnecting. `/odyssey config autoConnect false` disconnects the bridge and discards queued observations; setting it to `true` reconnects while on Wynncraft.
 
-The five keys are `autoConnect`, `bridgeVisible`, `discordRankOverrides`, `checkUpdates`, and `animatedRoleColors`, all defaulting to `true`. Close Minecraft before editing the file by hand. If a change cannot be saved, it still applies for the current session and the command reports the save failure; running it again retries the save.
+The six keys are `autoConnect`, `bridgeVisible`, `discordRankOverrides`, `checkUpdates`, `autoUpdate`, and `animatedRoleColors`, all defaulting to `true`. Close Minecraft before editing the file by hand. If a change cannot be saved, it still applies for the current session and the command reports the save failure. Running it again retries the save.
 
 Setting `discordRankOverrides` to `false` keeps native Wynncraft styling in guild chat and removes custom Discord ranks and name gradients from incoming bridge messages. Bridge messages keep their source marker and use the Wynncraft rank when one is available; otherwise no rank is shown. This only changes your in-game display, not messages posted to Discord. The `updates/` subfolder is the release cache.

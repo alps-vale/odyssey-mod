@@ -233,7 +233,7 @@ jobs:
             mkdir -p existing-release-asset
             for asset in "${assets[@]}"; do
               name="${asset##*/}"
-              if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+              if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx "$name" >/dev/null; then
                 gh release download "$TAG" --pattern "$name" --dir existing-release-asset
                 cmp --silent "$asset" "existing-release-asset/$name"
               else

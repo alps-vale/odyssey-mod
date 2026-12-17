@@ -22,9 +22,22 @@ import kotlin.test.assertTrue
 class OdysseyUpdaterTest {
     @TempDir lateinit var root: Path
 
-    @Test fun `checks default on and obsolete install settings cannot reset other preferences`() {
+    @Test fun `a compatible update downloads by default and gives one ready notice`() = session { s ->
+        s.updater.start()
+        s.drain()
+        assertEquals(listOf("0.3.4"), s.files.downloads)
+        assertTrue("0.3.4" in s.notices.single().text)
+        s.poll()
+        assertEquals(1, s.files.downloads.size)
+        assertEquals(1, s.notices.size)
+    }
+
+    @Test fun `checks and installs default on and preserve earlier preferences`() {
         val path = root.resolve("config/odyssey/config.json")
         assertTrue(OdysseyConfig.load(path).checkUpdates)
+        assertTrue(OdysseyConfig.load(path).autoUpdate)
+        Files.writeString(path, """{"checkUpdates":true}""")
+        assertTrue(OdysseyConfig.load(path).autoUpdate)
         for (oldSetting in listOf(true, false)) {
             Files.writeString(path, """{"autoConnect":false,"bridgeVisible":false,"autoUpdate":$oldSetting}""")
             val config = OdysseyConfig.load(path)
@@ -33,11 +46,11 @@ class OdysseyUpdaterTest {
             assertFalse(config.bridgeVisible)
             OdysseyConfig.save(config.copy(checkUpdates = false), path)
             assertFalse(OdysseyConfig.load(path).checkUpdates)
-            assertFalse("autoUpdate" in Files.readString(path))
+            assertEquals(oldSetting, OdysseyConfig.load(path).autoUpdate)
         }
     }
 
-    @Test fun `startup and periodic checks offer once per version without downloading`() = session { s ->
+    @Test fun `startup and periodic checks offer once per version without downloading`() = session(automatic = false) { s ->
         s.updater.start()
         s.drain()
         assertEquals(listOf(UpdateNotice.Action.Download("0.3.4")), s.notices.map { it.action })
@@ -57,16 +70,16 @@ class OdysseyUpdaterTest {
         assertTrue(s.files.downloads.isEmpty())
     }
 
-    @Test fun `an explicit click downloads only its offered version`() = session { s ->
+    @Test fun `an explicit click downloads only its offered version`() = session(automatic = false) { s ->
         s.updater.start()
         s.drain()
         s.updater.download("0.3.4")
         s.drain()
         assertEquals(listOf("0.3.4"), s.files.downloads)
-        assertEquals("Odyssey 0.3.4 will install when Minecraft closes.", s.updater.status)
+        assertEquals(UpdateNotice("v0.3.4 installs when Minecraft closes."), s.updater.status)
     }
 
-    @Test fun `a stale chat button cannot download a newer candidate`() = session { s ->
+    @Test fun `a stale chat button cannot download a newer candidate`() = session(automatic = false) { s ->
         s.updater.start()
         s.drain()
         s.files.release = release("0.3.5")
@@ -125,7 +138,7 @@ class OdysseyUpdaterTest {
         assertEquals(listOf("0.3.4"), s.files.downloads)
     }
 
-    @Test fun `failed background checks back off quietly and recover`() = session { s ->
+    @Test fun `failed background checks back off quietly and recover`() = session(automatic = false) { s ->
         s.files.unavailable = true
         s.updater.start()
         s.drain()
@@ -157,7 +170,7 @@ class OdysseyUpdaterTest {
         } finally { releaseWorker.countDown() }
     }
 
-    @Test fun `disabling checks and closing the client cancel scheduled work`() = session { s ->
+    @Test fun `disabling checks and closing the client cancel scheduled work`() = session(automatic = false) { s ->
         s.updater.start()
         s.drain()
         val timer = s.worker.timers.last()
@@ -193,11 +206,108 @@ class OdysseyUpdaterTest {
         } finally { releaseWorker.countDown() }
     }
 
-    private fun session(enabled: Boolean = true, test: (Session) -> Unit) {
+    @Test fun `a release published during play installs once and repeated commands show ready status`() = session { s ->
+        s.files.release = release("0.3.3")
+        s.updater.start()
+        s.drain()
+        assertTrue(s.notices.isEmpty())
+        s.files.release = release("0.3.5")
+        s.poll()
+        assertEquals(UpdateNotice.Action.AskFirst, s.notices.single().action)
+        s.updater.check()
+        s.drain()
+        assertTrue(s.notices.all { it == s.updater.status })
+        s.updater.download()
+        s.drain()
+        s.updater.setChecks(false)
+        assertEquals(listOf("0.3.5"), s.files.downloads)
+        assertEquals(null, s.updater.status.action)
+        assertTrue(s.files.cancelled.isEmpty(), "An explicit download keeps the ready update")
+    }
+
+    @Test fun `a stale click cannot approve an automatic update`() = session { s ->
+        s.updater.start()
+        s.drain()
+        s.updater.download("0.3.3")
+        s.drain()
+        assertTrue("offer has changed" in s.notices.last().text)
+        s.updater.setAutomatic(false)
+        assertEquals(listOf("txn-0.3.4"), s.files.cancelled)
+    }
+
+    @Test fun `ask first cancels this automatic install and keeps future prompts and manual installs`() = session { s ->
+        s.updater.start()
+        s.drain()
+        s.updater.setAutomatic(false)
+        assertEquals(listOf("txn-0.3.4"), s.files.cancelled)
+        assertTrue("cancelled" in s.updater.status.text)
+        s.files.release = release("0.3.5")
+        s.poll()
+        assertEquals(UpdateNotice.Action.Download("0.3.5"), s.notices.last().action)
+        s.updater.download("0.3.5")
+        s.drain()
+        s.updater.setChecks(false)
+        assertEquals(listOf("0.3.4", "0.3.5"), s.files.downloads)
+        assertEquals(1, s.files.cancelled.size)
+    }
+
+    @Test fun `manual checks only offer and switching auto on prepares the release`() = session { s ->
+        s.updater.check()
+        s.drain()
+        assertTrue(s.files.downloads.isEmpty())
+        s.updater.setAutomatic(false)
+        s.updater.setAutomatic(true)
+        s.drain()
+        assertEquals(listOf("0.3.4"), s.files.downloads)
+        s.updater.setChecks(false)
+        assertEquals(listOf("txn-0.3.4"), s.files.cancelled)
+    }
+
+    @Test fun `a restored backup stays put until a manual download`() = session { s ->
+        s.files.rollback = true
+        s.updater.start()
+        s.drain()
+        s.poll()
+        assertTrue(s.files.downloads.isEmpty())
+        assertEquals(UpdateNotice.Action.Download("0.3.4"), s.notices.single().action)
+        s.updater.download()
+        s.drain()
+        assertEquals(listOf("0.3.4"), s.files.downloads)
+    }
+
+    @Test fun `opting out during an automatic download prevents commit`() = session { s ->
+        s.files.beforeCommit = { s.updater.setAutomatic(false) }
+        s.updater.start()
+        s.drain()
+        assertTrue(s.files.downloads.isEmpty())
+        assertTrue(s.notices.single().text.contains("asked"))
+        assertEquals(UpdateNotice.Action.Download("0.3.4"), s.updater.status.action)
+    }
+
+    @Test fun `opting out during helper startup cancels the just committed transaction`() = session { s ->
+        s.files.afterCommit = { s.updater.setAutomatic(false) }
+        s.updater.start()
+        s.drain()
+        assertEquals(listOf("txn-0.3.4"), s.files.cancelled)
+        assertTrue("cancelled" in s.notices.last().text)
+    }
+
+    @Test fun `manual instances and incompatible updates never auto install`() = session { s ->
+        s.files.incompatible = "Java 25"
+        s.updater.start()
+        s.drain()
+        s.files.incompatible = null
+        s.files.canDownload = false
+        s.poll()
+        assertEquals(UpdateNotice.Action.Releases, s.notices.single().action)
+        assertTrue(s.files.downloads.isEmpty())
+    }
+
+    private fun session(enabled: Boolean = true, automatic: Boolean = true, test: (Session) -> Unit) {
         val worker = ControlledWorker()
         val files = FakeFiles()
         val notices = CopyOnWriteArrayList<UpdateNotice>()
-        val config = OdysseyConfig(checkUpdates = enabled)
+        val config = OdysseyConfig(checkUpdates = enabled, autoUpdate = automatic)
         val updater = OdysseyUpdater("0.3.3", config, notices::add, files, worker)
         try { test(Session(updater, files, worker, notices)) }
         finally { updater.stop(); assertTrue(worker.awaitTermination(2, TimeUnit.SECONDS)) }
@@ -220,6 +330,12 @@ class OdysseyUpdaterTest {
         var pendingRelease: VerifiedUpdate? = null
         var incompatible: String? = null
         var unavailable = false
+        var rollback = false
+        override fun wasRolledBack() = rollback
+        val cancelled = mutableListOf<String>()
+        override fun cancel(transaction: String) { cancelled.add(transaction) }
+        var beforeCommit: () -> Unit = {}
+        var afterCommit: () -> Unit = {}
         var beforeLatest: () -> Unit = {}
         val checks = mutableListOf<Boolean>()
         val downloads = mutableListOf<String>()
@@ -232,10 +348,12 @@ class OdysseyUpdaterTest {
         override fun pending() = pendingRelease
         override fun consumeInstalledVersion(): String? = null
         override fun missing(release: VerifiedUpdate) = incompatible
-        override fun download(release: VerifiedUpdate, canCommit: () -> Boolean): Boolean {
-            if (!canCommit()) return false
+        override fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String? {
+            beforeCommit()
+            if (!canCommit()) return null
             downloads.add(release.manifest.version())
-            return true
+            afterCommit()
+            return "txn-${release.manifest.version()}"
         }
     }
 

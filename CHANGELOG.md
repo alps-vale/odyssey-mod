@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.18
+
+- On 0.3.4 through 0.3.17, click **Download** or run `/odyssey update download` one last time. Wait for the ready message, then quit Minecraft and reopen it. On older versions, replace the JAR manually.
+- From 0.3.18 on, Odyssey downloads compatible updates in the background and installs them when you quit. Click **What's new** next time you play to see what changed.
+- Prefer to choose each time? Click **Ask first** to cancel a pending automatic update and switch to prompts, or run `/odyssey update auto off`. If you already turned off update checks, they stay off.
+
 ## 0.3.17
 
 - Let rank badges in a Discord gradient or holographic role colour flow along with the sender's name. `/odyssey config animatedRoleColors false` keeps both still.

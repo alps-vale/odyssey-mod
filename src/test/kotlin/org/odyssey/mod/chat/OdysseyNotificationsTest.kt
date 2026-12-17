@@ -58,6 +58,20 @@ class OdysseyNotificationsTest {
         assertTrue("Choose a page" in OdysseyNotifications.onlineReport(snapshot, 2, false).single().string)
     }
 
+    @Test fun `automatic update actions opt out in game and open the installed version's notes`() {
+        bootstrapMinecraft()
+        val ask = OdysseyNotifications.update(UpdateNotice("Ready", UpdateNotice.Action.AskFirst), true)
+        val button = ask.siblings.last()
+        assertEquals("[Ask first]", button.string)
+        assertEquals("/odyssey update auto off", assertIs<ClickEvent.RunCommand>(button.style.clickEvent).command())
+        assertTrue("Cancel this update" in assertIs<HoverEvent.ShowText>(button.style.hoverEvent).value().string)
+        val installed = OdysseyNotifications.update(UpdateNotice("Installed", UpdateNotice.Action.Notes("0.3.18")), true)
+        val notes = installed.siblings.last()
+        assertEquals("[What's new]", notes.string)
+        assertEquals("https://github.com/alps-vale/odyssey-mod/releases/tag/v0.3.18",
+            assertIs<ClickEvent.OpenUrl>(notes.style.clickEvent).uri().toString())
+    }
+
     @Test fun `update actions reuse Odyssey system source pill palette and literal fallback`() {
         bootstrapMinecraft()
         val message = OdysseyNotifications.update(UpdateNotice("Odyssey 0.2.0 is available.", UpdateNotice.Action.Download("0.2.0")), true)

@@ -127,6 +127,21 @@ class UpdateApplierTest {
         assertFalse(Files.exists(directory.resolve("pending.properties")));
     }
 
+    @Test void cancellingOnlyDiscardsTheMatchingUpdateAndLeavesTheGameAndBackupAlone() throws Exception {
+        var journal = directory.resolve("pending.properties");
+        String id = UpdateApplier.load(journal).getProperty("transactionId");
+        Files.writeString(directory.resolve("previous.jar"), "backup");
+        UpdateApplier.cancel(target, UUID.randomUUID().toString());
+        assertTrue(Files.exists(journal));
+        assertTrue(Files.exists(directory.resolve("pending.jar")));
+        UpdateApplier.cancel(target, id);
+        assertFalse(Files.exists(journal));
+        assertFalse(Files.exists(directory.resolve("pending.jar")));
+        assertThrows(IOException.class, () -> UpdateApplier.apply(target, key.getPublic(), id));
+        assertArrayEquals(previous, Files.readAllBytes(target));
+        assertEquals("backup", Files.readString(directory.resolve("previous.jar")));
+    }
+
     @Test void oldHelperCannotApplyAReplacementTransaction() throws Exception {
         var journal = UpdateApplier.load(directory.resolve("pending.properties"));
         String oldId = journal.getProperty("transactionId");
@@ -259,6 +274,25 @@ class UpdateApplierTest {
             }
         } finally {
             resume.countDown(); server.stop(0); executor.shutdownNow();
+        }
+    }
+
+    @Test void cancelledHelperLeavesAReplacementTransactionAloneEvenWhenLocked() throws Exception {
+        Process parent = startParent();
+        Process cancelled = helper(fixtureHelper(), parent);
+        try (var channel = java.nio.channels.FileChannel.open(directory.resolve("lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = channel.lock()) {
+            var file = directory.resolve("pending.properties");
+            var journal = UpdateApplier.load(file);
+            journal.setProperty("transactionId", UUID.randomUUID().toString());
+            try (var out = Files.newOutputStream(file)) { journal.store(out, null); }
+            parent.getOutputStream().write(1); parent.getOutputStream().flush();
+            assertTrue(cancelled.waitFor(15, TimeUnit.SECONDS));
+            assertEquals(0, cancelled.exitValue());
+            assertEquals(journal, UpdateApplier.load(file));
+        } finally {
+            parent.destroyForcibly();
+            if (cancelled.isAlive()) cancelled.destroyForcibly();
         }
     }
 

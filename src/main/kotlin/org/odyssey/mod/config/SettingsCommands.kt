@@ -31,8 +31,10 @@ internal object SettingsCommands {
 
     fun set(source: FabricClientCommandSource, settings: OdysseySettings, setting: OdysseySetting, enabled: Boolean): Int {
         return try {
+            // The updater confirms mode changes itself, including whether it cancelled a download.
+            val updaterConfirms = setting == OdysseySetting.AUTO_UPDATE && settings.current.autoUpdate != enabled
             settings.set(setting, enabled)
-            source.sendFeedback(Component.literal("${setting.key} = $enabled"))
+            if (!updaterConfirms) source.sendFeedback(Component.literal("${setting.key} = $enabled"))
             Command.SINGLE_SUCCESS
         } catch (error: IOException) {
             OdysseyDiagnostics.logger.warn("[Odyssey Mod] Could not save setting {}", setting.key, error)
