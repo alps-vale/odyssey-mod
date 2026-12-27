@@ -1,0 +1,5 @@
+about The same line said twice by another player must arrive twice
+say Brannoc "gg"
+expect discord "Brannoc: gg"
+say Brannoc "gg"
+expect discord "Brannoc: gg"

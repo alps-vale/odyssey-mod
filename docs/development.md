@@ -27,38 +27,123 @@ smoke does not need the pack. The test uses Wynntils' own encoder to create a
 Stratiformis fixture, then checks Odyssey's decoding and rendering path. Neither
 the JAR nor the pack is bundled in releases.
 
-### Bridge chat in a real client
+### Playing the mod
 
-`ci/reply_lab.py` runs guild chat end to end on your machine with a real client:
-a vanilla 1.21.11 server stands in for Wynncraft, and the backend's dev-only lab
-(`cargo run --example reply_lab` in the backend repository) is the bridge, with
-Discord, Wynncraft and Mojang mocked. `mise run reply-lab-client` launches a
-development client whose only name resolution is a hosts file mapping
-`play.wynncraft.com` to 127.0.0.1, on a non-default port so Minecraft skips SRV
-lookups. Nothing in it can reach the real services.
+`mise run play` plays the mod in the real game on Linux, without a window, sound or a
+person. It needs a checkout of the backend beside this one (or in
+`ODYSSEY_BACKEND_DIR`), `bwrap`, `sway`, systemd and Wynncraft's resource pack from a
+client that has joined Wynncraft: `ODYSSEY_WYNN_PACK`, by default
+`~/.cache/sequoia-bridge-rig/wynncraft.zip`.
 
 ```sh
-ODYSSEY_DESIGNS=../odyssey-designs python ci/reply_lab.py prepare
-python ci/reply_lab.py server          # terminal 1
-mise run reply-lab-client              # terminal 2, with the backend lab running
-python ci/reply_lab.py scene           # guild lines, Discord messages and replies
+mise run play up                         # start everything and join the world; again finds it running
+mise run play run conversation           # play a scene, or several, or `all`
+mise run play say Brannoc "gg"           # one step by hand; prints what the game and Discord got
+mise run play shot now                   # prints the path of a screenshot
+mise run play reload mod                 # rebuild and restart the client only
+mise run play reload backend             # rebuild and restart the backend only
+mise run play status
+mise run play down                       # stop all of it, and nothing else
 ```
+
+| Step | Time on a 9950X3D and RTX 5090 |
+| --- | --- |
+| `up`, already built | 18 to 22 s |
+| `up`, already running | 0.2 s |
+| `run conversation` | 8 s |
+| `reload mod` | 23 s, of which 13 s is the game |
+| `reload backend` | 5 s |
+
+#### Scenes
+
+A scene is a text file in `ci/play/scenes`, or any path. The first line says what it
+proves, then one step per line, quoted as in a shell:
+
+```text
+about Chat behind a slow item picture must not wait for the picture
+pictures 4000
+say Brannoc "look at this" item="Corkian Blade"
+say Ysolde "that is a nice blade"
+expect discord "that is a nice blade" in=3.5
+expect discord "look at this" in=8
+open chat
+shot slow-picture
+```
+
+`mise run play --help` lists every step. `expect` and `refuse` count their seconds from the
+last step that did something, so several in a row share one clock. There is no sleep: wait
+for a condition. A failed `expect` or `refuse` is reported and the scene goes on; any other
+failure stops it.
+
+An assertion only counts lines from this scene. If a step sent the text, `expect` needs one
+line for each time it was sent, the last one after the latest sending, and `refuse` starts at
+the latest sending. Text that no step sent needs a new line for each `expect`.
+
+Each scene starts with a fresh backend and database, a reconnected mod and an empty chat.
+Its folder holds the screenshots, `transcript.txt` (every chat line shown and every post the
+fake Discord received), `log.txt` and `result.json`, also when the game or backend dies.
+`run` exits with 1 if anything failed. `run all` plays the most patient scenes last.
+
+`up --as scout,alt` joins a second client; client steps then take `as=alt`. Everyone else is
+a protocol-only client (`observe`) or a server line (`say`). A client needs about 3 GB.
+
+#### What keeps it local
+
+Everything runs in one `bwrap` sandbox whose only network is its own loopback, so the
+client cannot reach Wynncraft, Mojang, Discord or the production backend, and its ports
+never clash with another checkout's. It has no desktop, D-Bus or audio sockets, and sees only
+the NVIDIA GPU; without one it renders in software. Processes die with the sandbox.
+
+Wynncraft's pack is mounted read-only into the client's folder and never copied. State and
+screenshots live in `~/.cache/odyssey-play`, outside the repository. The pack is
+Wynncraft's, so do not commit or upload it or a screenshot that shows it.
+
+`src/play` is the client's control mod. It is a separate source set that no JAR includes,
+and Gradle's own `runPlay` is switched off so that the client only starts in the sandbox.
+
+#### Replacing a part
+
+Scenes and commands do not know Minecraft's version or the backend's language.
+
+`up`, `run` and `reload` take `--backend DIR` and `--mod DIR` (or `ODYSSEY_BACKEND_DIR` and
+`ODYSSEY_MOD_DIR`) to use another checkout. The rig builds it, restarts that part and keeps
+using it until `down`:
+
+```sh
+mise run play run all --backend ../other-backend
+```
+
+A checkout that is built differently says how in a `play.toml` at its root. Paths are relative
+to it, and every key is optional:
+
+```toml
+[backend]
+build = ["make", "lab"]
+output = "build/lab"        # rebuilt when a source is newer
+sources = ["src"]
+run = ["build/lab"]         # defaults to the output
+
+[mod]
+build = ["./gradlew", "-Pplay", "playClient"]
+output = "build/play/client.args"
+sources = ["src"]
+server = "~/path/to/minecraft-server.jar"
+```
+
+- **Another backend** listens where `DATABASE_URL`, `LAB_BIND`, `LAB_MOJANG_BIND` and
+  `LAB_PUBLIC_ORIGIN` say, and offers the `/lab` HTTP API that `GET /lab` describes: Discord
+  messages and posts, faults, guild moves, and observations by protocol-only clients.
+- **Another Minecraft version** writes the client's Java arguments, one per line, to its output,
+  answers the same HTTP actions as `PlayControl`, and logs `Bridge connected` when it is.
+
+Connection faults come from `ci/play/link.py`, a proxy between the two, so neither side has
+to cooperate.
+
+### Chat marks
 
 `ci/bridge_marks.py` redraws Odyssey's chat marks (the Discord flag and face, the
 guild flag and its initials, and the reply arrow) on Minecraft's pixel grid. The bar
 on a bridged message's wrapped lines is `wynn_rail.png`, tinted in its flag's colour.
-
-`guild`, `vale` and `discord` send single fictional messages;
-`discord Wren "…" --reply-to-player Brannoc` uses Discord's Reply on the bridge's
-webhook post of Brannoc's latest line. Wynncraft's resource pack is only served in
-game, so `prepare` builds a stand-in from the Wynncraft chat glyphs in
-odyssey-designs. It covers rank pills and draws the guild channel tab as the 4px
-rail that live guild chat shows; it does not cover Wynncraft's own rank badges, so
-every in-game author in the scene is linked and shows an Odyssey pill instead. The
-stand-in server wraps long guild lines itself and starts each continuation with that
-rail, as Wynncraft does, so vanilla never wraps them. Odyssey drops vanilla's grey
-system-message marker from guild lines, so it never covers the rail. Screenshots use
-GUI scale 2.
 
 ## Repository configuration
 

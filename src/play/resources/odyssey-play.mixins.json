@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "org.odyssey.play.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ChatTranscriptMixin",
+    "KeyboardInvoker",
+    "MouseInvoker",
+    "PictureReadbackMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

@@ -1,0 +1,8 @@
+about Chat behind a slow item picture must not wait for the picture
+pictures 4000
+say Brannoc "look at this" item="Corkian Blade"
+say Ysolde "that is a nice blade"
+expect discord "that is a nice blade" in=3.5
+expect discord "look at this" in=8
+open chat
+shot slow-picture

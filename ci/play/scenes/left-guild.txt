@@ -1,0 +1,13 @@
+about A player who joins another guild must not have its chat sent to Alps
+say Odyssey_Scout "still in Alps"
+expect discord "still in Alps"
+move Odyssey_Scout none refresh=no
+system "You have left Northbound!" color=dark_aqua
+system "You have joined Kingdom Foxes!" color=dark_aqua
+say Odyssey_Scout "secret plans before the API knows"
+refuse discord "secret plans" in=6
+move Odyssey_Scout none
+say Odyssey_Scout "secret plans after the API knows"
+refuse discord "secret plans after" in=6
+open chat
+shot left-guild
