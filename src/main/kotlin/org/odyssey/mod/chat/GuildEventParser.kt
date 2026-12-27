@@ -24,6 +24,8 @@ internal sealed interface ActorEvidence {
     data class Named(val username: String) : ActorEvidence
 }
 
+internal data class GuildChange(val joined: String?)
+
 /**
  * Recognizes Wynncraft guild-channel system messages. Only the server can start a guild-channel
  * message with its prefix; player chat always follows it with a rank and speaker, so the whole
@@ -40,6 +42,7 @@ internal object GuildEventParser {
     private val RANK = GuildRank.entries.joinToString("|", "(", ")") { it.label }
 
     private val joined = Regex("$NAME has joined the guild, say hello!")
+    private val personal = Regex("You have (joined|left) ([A-Za-z ]+)!")
     private val left = Regex("$NAME has left the guild")
     private val kicked = Regex("$NAME has kicked $NAME from the guild")
     private val invited = Regex("$NAME has invited $NAME to the guild")
@@ -56,6 +59,13 @@ internal object GuildEventParser {
     private val territoryChanged = Regex("$NAME changed ([1-9][0-9]{0,3}) (upgrades|bonuses) on (.+)")
     private val territoryBonusSet = Regex("$NAME set (.+) bonus to level (0|[1-9][0-9]{0,2}) on (.+)")
     private val territoryLoadout = Regex("$NAME applied the loadout (.+) on (.+)")
+
+    fun personalChange(component: Component): GuildChange? {
+        if (leadingColor(component) != 0x00AAAA || !isLiteralTree(component)) return null
+        val (action, name) = personal.matchEntire(component.string)?.destructured ?: return null
+        if (!isWynncraftGuildName(name)) return null
+        return GuildChange(name.takeIf { action == "joined" })
+    }
 
     fun parse(component: Component): GuildEvent? {
         if (!isLiteralTree(component) || leadingColor(component) != GUILD_COLOR) return null

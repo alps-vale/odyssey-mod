@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -19,6 +20,7 @@ import org.odyssey.mod.chat.GuildChatParser
 import org.odyssey.mod.chat.GuildEventActors
 import org.odyssey.mod.chat.GuildEventParser
 import org.odyssey.mod.config.OdysseyConfig
+import org.odyssey.mod.item.OrderedItemPreviews
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
@@ -31,13 +33,275 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class BridgeClientTest {
+    @Test
+    fun `item text waits for an active observer when a world is loading`() = connected { client, transport, _ ->
+        val address = BridgeClient.WYNNCRAFT_ADDRESS
+        val origin = client.chatOrigin(address)
+        val previews = OrderedItemPreviews { }
+        val share = ItemShare(ItemShareKind.WYNNCRAFT, "[Bow]", "Bow", 0xabcdef)
+        val finish = previews.begin(listOf(share)) { client.observe(origin, "Alice", "my [Bow]", it) }
+        client.updateEnvironment(address, false)
+        previews.flush()
+        runCurrent()
+        assertTrue(transport.sockets.first().chats().isEmpty())
+        finish(listOf(share.copy(png = "AAAA")))
+        client.updateEnvironment(address, true)
+        runCurrent()
+        assertEquals(listOf(share), transport.sockets.first().chats().single().itemShares)
+    }
+
+    @Test
+    fun `a membership notice waits for the player instead of disappearing during loading`() = connected { client, transport, game ->
+        client.updateEnvironment(BridgeClient.WYNNCRAFT_ADDRESS, false)
+        transport.close(0, 4403, "not_in_odyssey")
+        runCurrent()
+        assertFalse(game.statuses.contains(BridgeStatus.GuildPaused))
+        client.updateEnvironment(BridgeClient.WYNNCRAFT_ADDRESS, true)
+        runCurrent()
+        assertEquals(1, game.statuses.count { it == BridgeStatus.GuildPaused })
+    }
+
+    @Test
+    fun `a newer departure beats a queued welcome and a scheduled replay`() = connected { client, transport, _ ->
+        repeat(15) { client.observeOnWynncraft("Alice", "before $it") }
+        runCurrent()
+        assertEquals(10, transport.sockets.first().chats().size)
+        client.guildChanged("Hearthbound")
+        runCurrent()
+        transport.sendWelcome(1, guild = GuildRef("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Vale"))
+        client.guildChanged(null)
+        advanceTimeBy(2_000)
+        assertFalse(client.acceptsObservations(client.chatOrigin(BridgeClient.WYNNCRAFT_ADDRESS)))
+        assertTrue(transport.sockets[1].chats().isEmpty())
+        assertEquals(10, transport.sockets.first().chats().size)
+    }
+
+    @Test
+    fun `a busy replay respects both sliding windows and live chat stays in order`() = connected { client, transport, _ ->
+        transport.close(0, 1013, "busy")
+        repeat(64) { client.observeOnWynncraft("Alice", "line $it") }
+        advanceTimeBy(1_000)
+        runCurrent()
+        transport.sendWelcome(1)
+        client.observeOnWynncraft("Alice", "line 64")
+        runCurrent()
+        val socket = transport.sockets[1]
+        assertTrue(socket.chats().size in 1..10)
+        advanceTimeBy(999)
+        assertTrue(socket.chats().size <= 10)
+        advanceTimeBy(15_000)
+        assertEquals(60, socket.chats().size)
+        repeat(3) {
+            transport.ping(1)
+            advanceTimeBy(16_000)
+        }
+        assertEquals((0..64).map { "line $it" }, socket.chats().map { it.content })
+    }
+
+    @Test
+    fun `a rate limit keeps unconfirmed IDs and reuses the session`() = connected { client, transport, _ ->
+        client.observeOnWynncraft("Alice", "first")
+        client.observeOnWynncraft("Alice", "second")
+        runCurrent()
+        val original = transport.sockets.first().chats()
+        assertEquals(2, original.size)
+        transport.send(0, ServerMessage.ObservationResult(
+            PROTOCOL_VERSION, original.first().id, ObservationStatus.REJECTED, reason = "rate_limited",
+        ))
+        transport.send(0, ServerMessage.Error(PROTOCOL_VERSION, "rate_limited", "Busy", retryable = true))
+        transport.close(0, 4429, "rate_limited")
+        advanceTimeBy(2_000)
+        runCurrent()
+        transport.sendWelcome(1)
+        runCurrent()
+        assertEquals(1, transport.challengeCalls.get())
+        assertEquals(original, transport.sockets.last().chats())
+    }
+
+    @Test
+    fun `expired session signs in again and replays the original ID`() = connected { client, transport, _ ->
+        client.observeOnWynncraft("Alice", "first")
+        runCurrent()
+        transport.close(0, 4401, "token_invalid")
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(2, transport.challengeCalls.get())
+        transport.sendWelcome(1)
+        runCurrent()
+        assertEquals(transport.sockets.first().chats().single(), transport.sockets.last().chats().single())
+    }
+
+    @Test
+    fun `membership refusal backs off quietly and resumes after confirmation`() = connected { client, transport, game ->
+        for ((index, wait) in listOf(30_000L, 60_000L, 120_000L).withIndex()) {
+            transport.close(index, 4403, "not_in_odyssey")
+            runCurrent()
+            assertFalse(client.acceptsObservations(client.chatOrigin(BridgeClient.WYNNCRAFT_ADDRESS)))
+            client.observeOnWynncraft("Alice", "while refused")
+            advanceTimeBy(wait - 1)
+            assertEquals(index + 1, transport.sockets.size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(index + 2, transport.sockets.size)
+        }
+        assertEquals(1, game.statuses.count { it == BridgeStatus.GuildPaused })
+        transport.sendWelcome(3)
+        runCurrent()
+        client.observeOnWynncraft("Alice", "back")
+        runCurrent()
+        assertEquals(listOf("back"), transport.sockets.last().chats().map { it.content })
+    }
+
+    @Test
+    fun `silence times out only the current socket after its last frame`() = connected { _, transport, _ ->
+        advanceTimeBy(50_000)
+        transport.ping(0)
+        advanceTimeBy(59_999)
+        assertFalse(transport.sockets.first().closed)
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertTrue(transport.sockets.first().closed)
+        assertEquals(2, transport.sockets.size)
+        advanceTimeBy(50_000)
+        transport.ping(0)
+        advanceTimeBy(12_000)
+        runCurrent()
+        assertEquals(3, transport.sockets.size)
+    }
+
+    private fun FakeSocket.chats() = sent.map { ProtocolCodec.decodeClient(ProtocolFrame.Text(it)) }
+        .filterIsInstance<ClientMessage.GuildObservation>()
+
+    private fun connected(block: suspend TestScope.(BridgeClient, FakeTransport, FakeGame) -> Unit) = runTest {
+        val game = FakeGame()
+        val transport = FakeTransport { game.identity }
+        val client = BridgeClient(transport, game, OdysseyConfig(), ReconnectPolicy { it },
+            scope = CoroutineScope(coroutineContext + SupervisorJob()),
+            nowMillis = { testScheduler.currentTime },
+        )
+        try {
+            client.joinGame(BridgeClient.WYNNCRAFT_ADDRESS)
+            runCurrent()
+            transport.sendWelcome(0)
+            runCurrent()
+            block(client, transport, game)
+        } finally {
+            client.stop()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `personal departure pauses capture immediately and a foreign guild stays paused across rejoin`() = runTest {
+        val game = FakeGame()
+        val transport = FakeTransport { game.identity }
+        val client = BridgeClient(transport, game, OdysseyConfig(), scope = CoroutineScope(coroutineContext + SupervisorJob()))
+        val address = BridgeClient.WYNNCRAFT_ADDRESS
+        val capabilities = listOf("guild_events", "guild_management_events")
+        try {
+            client.joinGame(address)
+            runCurrent()
+            transport.sendWelcome(0, capabilities = capabilities)
+            runCurrent()
+            val before = client.chatOrigin(address)
+            client.observe(before, "Alice", "home")
+            client.observeEventOnWynncraft(GuildEvent.MemberInvited("Bob", "Carol"))
+            runCurrent()
+            assertTrue(transport.sockets.first().sent.any { it.contains("home") })
+            assertEquals(1, transport.sockets.first().sent.decodedEvents().size)
+
+            client.guildChanged(null)
+            assertFalse(client.acceptsObservations(client.chatOrigin(address)))
+            client.observeOnWynncraft("Alice", "on the way out")
+            client.reconnect()
+            runCurrent()
+            assertFalse(client.acceptsObservations(client.chatOrigin(address)))
+            assertTrue(transport.sockets.first().closed)
+            assertEquals(1, transport.sockets.size)
+            client.guildChanged("River Lodge")
+            client.observeOnWynncraft("Alice", "foreign self chat")
+            client.observeEventOnWynncraft(GuildEvent.BankDeposit("Alice", 5, "Paper"))
+            runCurrent()
+            assertFalse(client.acceptsObservations(client.chatOrigin(address)))
+            assertEquals(1, transport.sockets.size)
+            val away = client.chatOrigin(address)
+            client.observe(away, "Bob", "foreign third party chat")
+            client.leaveGame()
+            client.joinGame(address)
+            runCurrent()
+            assertEquals(1, transport.sockets.size)
+            assertFalse(client.acceptsObservations(client.chatOrigin(address)))
+            client.guildChanged("Northbound")
+            runCurrent()
+            transport.sendWelcome(1, capabilities = capabilities)
+            runCurrent()
+            assertEquals(BridgeStatus.Connected("Alice", "Alps"), client.status())
+            client.observe(before, "Alice", "delayed item")
+            client.observe(away, "Alice", "delayed foreign item")
+            client.observeOnWynncraft("Alice", "returned")
+            runCurrent()
+            assertEquals(1, transport.sockets.drop(1).flatMap { it.sent }.count { it.contains("guild_observation") })
+            assertTrue(transport.sockets.drop(1).flatMap { it.sent }.decodedEvents().isEmpty())
+            assertTrue(transport.sockets.last().sent.any { it.contains("returned") })
+            assertTrue(transport.sockets.first().sent.none { it.contains("way out") })
+        } finally {
+            client.stop()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `a join without a leave waits for the matching roster across retries and item capture`() = runTest {
+        val game = FakeGame()
+        val transport = FakeTransport { game.identity }
+        val client = BridgeClient(transport, game, OdysseyConfig(), scope = CoroutineScope(coroutineContext + SupervisorJob()))
+        val address = BridgeClient.WYNNCRAFT_ADDRESS
+        try {
+            client.joinGame(address)
+            runCurrent()
+            transport.sendWelcome(0)
+            runCurrent()
+            val original = client.chatOrigin(address)
+            client.guildChanged("Hearthbound")
+            runCurrent()
+            assertEquals(2, transport.sockets.size)
+            transport.sendWelcome(1)
+            runCurrent()
+            assertTrue(transport.sockets[1].closed)
+            assertFalse(client.acceptsObservations(client.chatOrigin(address)))
+            advanceTimeBy(30_000)
+            runCurrent()
+            transport.close(2, 4403, "not_in_odyssey")
+            runCurrent()
+            assertFalse(client.acceptsObservations(client.chatOrigin(address)))
+            advanceTimeBy(60_000)
+            runCurrent()
+            val during = client.chatOrigin(address)
+            transport.sendWelcome(3, guild = GuildRef("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Vale"))
+            runCurrent()
+            val item = ItemShare(ItemShareKind.WYNNCRAFT, "[Bow]", "Bow", 0xffffff, "iVBORw0KGgo=")
+            client.observe(original, "Alice", "before [Bow]", listOf(item))
+            client.observe(during, "Alice", "during [Bow]", listOf(item))
+            client.observeOnWynncraft("Alice", "now in Vale")
+            runCurrent()
+            assertEquals(BridgeStatus.Connected("Alice", "Vale"), client.status())
+            val sent = transport.sockets.flatMap { it.sent }
+            assertTrue(sent.none { it.contains("Bow") })
+            assertTrue(sent.any { it.contains("now in Vale") })
+        } finally {
+            client.stop()
+            runCurrent()
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `explicitly enabling auto connect retries after a terminal rejection`() = runTest {
         val game = FakeGame()
         val transport = FakeTransport { game.identity }.also {
-            it.completeFailure = TransportException("not_in_odyssey", false, "No eligible guild role")
+            it.completeFailure = TransportException("protocol_invalid", false, "Update required")
         }
         val client = BridgeClient(transport, game, OdysseyConfig(),
             scope = CoroutineScope(coroutineContext + SupervisorJob()))
@@ -359,8 +623,8 @@ class BridgeClientTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `other authentication rejections stay terminal`() = runTest {
-        for (code in listOf("identity_conflict", "not_in_odyssey", "token_invalid", "protocol_invalid", "invalid_request")) {
+    fun `only incompatible authentication protocols stay terminal`() = runTest {
+        for (code in listOf("identity_conflict", "not_in_odyssey", "token_invalid", "protocol_invalid", "invalid_request", "session_proof_required")) {
             val game = FakeGame()
             val transport = FakeTransport { game.identity }
             transport.completeFailure = TransportException(code, false, "Denied")
@@ -371,10 +635,11 @@ class BridgeClientTest {
             try {
                 client.updateEnvironment(BridgeClient.WYNNCRAFT_ADDRESS, true)
                 runCurrent()
-                assertEquals(BridgeStatus.Terminal(code, "Denied"), client.status())
+                val incompatible = code == "protocol_invalid" || code == "session_proof_required"
+                assertEquals(incompatible, client.status() is BridgeStatus.Terminal, code)
                 advanceTimeBy(120_000)
                 runCurrent()
-                assertEquals(1, transport.challengeCalls.get())
+                assertEquals(incompatible, transport.challengeCalls.get() == 1, code)
                 assertTrue(transport.sockets.isEmpty())
             } finally {
                 client.stop()
@@ -593,12 +858,12 @@ class BridgeClientTest {
         assertTrue(game.executeCalls.get() > 0, "chat rendering is dispatched through game access")
 
         assertTrue(PresentationRepository.snapshot().revision > 0)
-        transport.close(3, 4403, "not_in_odyssey")
+        transport.close(3, 4406, "protocol_invalid")
         Thread.sleep(100)
         assertEquals(4, transport.sockets.size)
         eventually { PresentationRepository.snapshot() == PresentationSnapshot() }
         assertEquals(
-            BridgeStatus.Terminal("not_in_odyssey", "Current profile is not in Alps or Vale"),
+            BridgeStatus.Terminal("protocol_invalid", "Backend protocol is incompatible"),
             client.status(),
         )
         client.stop()
@@ -1313,13 +1578,13 @@ class BridgeClientTest {
             0,
             ServerMessage.Error(
                 PROTOCOL_VERSION,
-                "invalid_request",
-                "Invalid client request",
+                "protocol_invalid",
+                "Update required",
                 retryable = false,
             ),
         )
         eventually {
-            client.status() == BridgeStatus.Terminal("invalid_request", "Invalid client request")
+            client.status() == BridgeStatus.Terminal("protocol_invalid", "Update required")
         }
         client.stop()
     }
@@ -1379,57 +1644,6 @@ class BridgeClientTest {
     }
 
     @Test
-    fun `terminal socket codes preserve session policy until manual reconnect`() {
-        data class Case(
-            val closeCode: Int,
-            val terminal: BridgeStatus.Terminal,
-            val freshChallenge: Boolean,
-        )
-
-        val cases = listOf(
-            Case(
-                4401,
-                BridgeStatus.Terminal("token_invalid", "Odyssey session expired; run /odyssey reconnect"),
-                freshChallenge = true,
-            ),
-            Case(
-                4403,
-                BridgeStatus.Terminal("not_in_odyssey", "Current profile is not in Alps or Vale"),
-                freshChallenge = false,
-            ),
-            Case(
-                4406,
-                BridgeStatus.Terminal("protocol_invalid", "Backend protocol is incompatible"),
-                freshChallenge = false,
-            ),
-        )
-
-        cases.forEach { case ->
-            val game = FakeGame()
-            val transport = FakeTransport { game.identity }
-            val client = BridgeClient(transport, game, OdysseyConfig(), ReconnectPolicy { 0 })
-            client.updateEnvironment(BridgeClient.WYNNCRAFT_ADDRESS, true)
-            eventually { transport.sockets.size == 1 }
-            transport.sendWelcome(0)
-            eventually { client.status() == BridgeStatus.Connected("Alice", "Alps") }
-
-            transport.close(0, case.closeCode, case.terminal.code)
-            eventually { client.status() == case.terminal }
-            Thread.sleep(50)
-            assertEquals(1, transport.sockets.size, "terminal ${case.closeCode} must remain stopped")
-
-            client.reconnect()
-            eventually { transport.sockets.size == 2 }
-            assertEquals(
-                if (case.freshChallenge) 2 else 1,
-                transport.challengeCalls.get(),
-                "terminal ${case.closeCode} session policy",
-            )
-            client.stop()
-        }
-    }
-
-    @Test
     fun `terminal state discards observations before manual reconnect`() {
         val game = FakeGame()
         val transport = FakeTransport { game.identity }
@@ -1441,7 +1655,7 @@ class BridgeClientTest {
 
         client.observeOnWynncraft("Alice", "queued before terminal")
         eventually { transport.sockets[0].sent.count { it.contains("guild_observation") } == 1 }
-        transport.close(0, 4403, "not_in_odyssey")
+        transport.close(0, 4406, "protocol_invalid")
         eventually { client.status() is BridgeStatus.Terminal }
         client.observeOnWynncraft("Alice", "seen while terminal")
         client.reconnect()
@@ -1459,63 +1673,26 @@ class BridgeClientTest {
     }
 
     @Test
-    fun `rate limited close drops backlog and reuses the session`() {
-        val game = FakeGame()
+    fun `a launcher failure retries after the launcher recovers`() = runTest {
+        val game = FakeGame().also { it.identityFailure = IllegalStateException("launcher unavailable") }
         val transport = FakeTransport { game.identity }
-        val client = BridgeClient(transport, game, OdysseyConfig(), ReconnectPolicy { 0 })
-        client.updateEnvironment(BridgeClient.WYNNCRAFT_ADDRESS, true)
-        eventually { transport.sockets.size == 1 }
-        transport.sendWelcome(0)
-        eventually { client.status() == BridgeStatus.Connected("Alice", "Alps") }
-
-        client.observeOnWynncraft("Alice", "first queued observation")
-        client.observeOnWynncraft("Alice", "second queued observation")
-        eventually { transport.sockets[0].sent.count { it.contains("guild_observation") } == 2 }
-        transport.send(
-            0,
-            ServerMessage.Error(
-                PROTOCOL_VERSION,
-                "rate_limited",
-                "Observation rate limit exceeded",
-                retryable = true,
-            ),
-        )
-        transport.close(0, 4429, "rate_limited")
-        eventually { transport.sockets.size == 2 }
-        transport.sendWelcome(1)
-        eventually { client.status() == BridgeStatus.Connected("Alice", "Alps") }
-        Thread.sleep(50)
-
-        assertEquals(1, transport.challengeCalls.get())
-        assertFalse(
-            transport.sockets[1].sent
-                .mapNotNull { runCatching { ProtocolCodec.decodeClient(ProtocolFrame.Text(it)) }.getOrNull() }
-                .any { it is ClientMessage.GuildObservation },
-        )
-        client.stop()
-    }
-
-    @Test
-    fun `unexpected actor failure becomes recoverable terminal state`() {
-        val game = FakeGame().also {
-            it.identityFailure = IllegalStateException("launcher unavailable")
+        val client = BridgeClient(transport, game, OdysseyConfig(), ReconnectPolicy { it },
+            scope = CoroutineScope(coroutineContext + SupervisorJob()))
+        try {
+            client.joinGame(BridgeClient.WYNNCRAFT_ADDRESS)
+            runCurrent()
+            assertTrue(client.status() is BridgeStatus.Retrying)
+            assertEquals(0, transport.challengeCalls.get())
+            game.identityFailure = null
+            advanceTimeBy(1_000)
+            runCurrent()
+            transport.sendWelcome(0)
+            runCurrent()
+            assertEquals(BridgeStatus.Connected("Alice", "Alps"), client.status())
+        } finally {
+            client.stop()
+            runCurrent()
         }
-        val transport = FakeTransport { game.identity }
-        val client = BridgeClient(transport, game, OdysseyConfig(), ReconnectPolicy { 0 })
-
-        client.updateEnvironment(BridgeClient.WYNNCRAFT_ADDRESS, true)
-        eventually {
-            val status = client.status()
-            status is BridgeStatus.Terminal && status.code == "client_error"
-        }
-        assertEquals(0, transport.challengeCalls.get())
-
-        game.identityFailure = null
-        client.reconnect()
-        eventually { transport.challengeCalls.get() == 1 && transport.sockets.size == 1 }
-        transport.sendWelcome(0)
-        eventually { client.status() == BridgeStatus.Connected("Alice", "Alps") }
-        client.stop()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -1958,31 +2135,10 @@ class BridgeClientTest {
     }
 
     @Test
-    fun `handshake statuses retain distinct terminal diagnostics and session actions`() {
-        assertEquals(
-            HandshakeFailure(
-                "token_invalid",
-                "Odyssey session expired; run /odyssey reconnect",
-                clearSession = true,
-            ),
-            handshakeFailure(401),
-        )
-        assertEquals(
-            HandshakeFailure(
-                "not_in_odyssey",
-                "Current profile is not in Alps or Vale",
-                clearSession = false,
-            ),
-            handshakeFailure(403),
-        )
-        assertEquals(
-            HandshakeFailure(
-                "protocol_invalid",
-                "Backend protocol is incompatible",
-                clearSession = false,
-            ),
-            handshakeFailure(426),
-        )
+    fun `handshake statuses use the same recovery codes as socket failures`() {
+        assertEquals("token_invalid", handshakeFailure(401)?.code)
+        assertEquals("not_in_odyssey", handshakeFailure(403)?.code)
+        assertEquals("protocol_invalid", handshakeFailure(426)?.code)
         assertEquals(null, handshakeFailure(500))
     }
 
@@ -2181,6 +2337,8 @@ private class FakeSocket : BridgeSocket {
     @Volatile
     var requests = 0
     var closed = false
+
+    override fun abort() { closed = true }
 
     override fun requestNext() {
         requests++

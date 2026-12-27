@@ -146,83 +146,13 @@ class OdysseyNotificationsTest {
     }
 
     @Test
-    fun `terminal notices centralize recovery copy and actions`() {
+    fun `membership waits quietly and incompatible versions explain the next step`() {
         bootstrapMinecraft()
-        data class Case(
-            val code: String,
-            val sourceMessage: String,
-            val body: String,
-            val reconnect: Boolean,
-        )
-
-        val cases = listOf(
-            Case("token_invalid", "expired", "Your Odyssey session expired.", reconnect = true),
-            Case(
-                "identity_not_linked",
-                "not linked",
-                "Link your profile with /link in the Odyssey Discord server, then reconnect.",
-                reconnect = true,
-            ),
-            Case(
-                "not_in_odyssey",
-                "not in guild",
-                "This profile is not currently in Alps or Vale. Join an Odyssey guild, then reconnect.",
-                reconnect = true,
-            ),
-            Case(
-                "identity_conflict",
-                "profile mismatch",
-                "Your active Minecraft profile does not match the profile linked to Odyssey.",
-                reconnect = false,
-            ),
-            Case(
-                "protocol_invalid",
-                "bad version",
-                "This Odyssey mod version is incompatible with the backend. Update Odyssey before reconnecting.",
-                reconnect = false,
-            ),
-            Case(
-                "invalid_request",
-                "bad request",
-                "Odyssey rejected an invalid client request. Check the Minecraft log.",
-                reconnect = false,
-            ),
-            Case(
-                "client_error",
-                "actor failed",
-                "Odyssey hit an unexpected client error. Check the Minecraft log, then reconnect.",
-                reconnect = true,
-            ),
-            Case(
-                "future_terminal",
-                "Safe backend message.",
-                "Safe backend message.",
-                reconnect = false,
-            ),
-        )
-
-        cases.forEach { case ->
-            val notice = assertNotNull(
-                OdysseyNotifications.transition(BridgeStatus.Terminal(case.code, case.sourceMessage)),
-            )
-            assertEquals(0xFF5555, body(notice, case.body).style.color?.value, case.code)
-            assertOdysseyPill(notice)
-
-            val action = notice.siblings.singleOrNull { it.string == "[Reconnect]" }
-            if (case.reconnect) {
-                val reconnect = assertNotNull(action, case.code)
-                assertEquals(0x45C9C4, reconnect.style.color?.value)
-                assertTrue(reconnect.style.isUnderlined)
-                assertEquals(
-                    ClickEvent.RunCommand("/odyssey reconnect"),
-                    reconnect.style.clickEvent,
-                )
-                val hover = assertIs<HoverEvent.ShowText>(reconnect.style.hoverEvent)
-                assertEquals("Reconnect Odyssey", hover.value.string)
-            } else {
-                assertNull(action, case.code)
-            }
-        }
+        val paused = assertNotNull(OdysseyNotifications.transition(BridgeStatus.GuildPaused))
+        assertEquals(0xA0A0A0, body(paused, "Chat paused. Odyssey will resume when your guild is confirmed.").style.color?.value)
+        val terminal = assertNotNull(OdysseyNotifications.transition(BridgeStatus.Terminal("protocol_invalid", "bad version")))
+        assertEquals(0xFF5555, body(terminal, "Update Odyssey to reconnect.").style.color?.value)
+        assertOdysseyPill(terminal)
     }
 
     @Test

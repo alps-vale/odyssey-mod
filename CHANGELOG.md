@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.19
+
+- Keep guild chat in order when an item preview is slow. If the picture takes too long, the text and item label go through without it.
+- Reconnect automatically if the bridge goes quiet or your session expires. Queued messages now go through in smaller batches so a busy reconnect won't wipe the queue.
+- Pause the bridge when you leave a guild or get kicked. After you join Alps or Vale, Odyssey resumes when your membership is confirmed.
+
 ## 0.3.18
 
 - On 0.3.4 through 0.3.17, click **Download** or run `/odyssey update download` one last time. Wait for the ready message, then quit Minecraft and reopen it. On older versions, replace the JAR manually.

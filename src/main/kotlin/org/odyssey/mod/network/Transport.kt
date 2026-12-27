@@ -36,6 +36,7 @@ internal interface SocketEvents {
 }
 
 internal interface BridgeSocket {
+    fun abort()
     fun requestNext()
     fun send(text: String): CompletionStage<*>
     fun pong(bytes: ByteArray): CompletionStage<*>
@@ -205,6 +206,8 @@ private class JavaSocketListener(private val events: SocketEvents) : WebSocket.L
 
 private class JavaBridgeSocket(private val socket: WebSocket) : BridgeSocket {
     private var outbound = CompletableFuture.completedFuture(socket)
+
+    override fun abort() = socket.abort()
 
     override fun requestNext() {
         socket.request(1)

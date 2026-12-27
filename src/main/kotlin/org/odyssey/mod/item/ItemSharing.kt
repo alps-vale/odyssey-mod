@@ -26,6 +26,8 @@ internal object ItemSharing {
         }.getOrNull()
     }
 
+    fun flush() = completions.flush()
+
     fun capture(body: List<Component>, content: String, complete: (List<ItemShare>) -> Unit) {
         val items = LinkedHashMap<String, SharedStack>()
         if (FabricLoader.getInstance().isModLoaded("wynntils")) {
@@ -45,8 +47,6 @@ internal object ItemSharing {
             return
         }
         pendingCaptures += 1
-        // Each capture times out on its own, so rendering them together bounds the wait for
-        // this message, and the guild chat ordered behind it, to one capture deadline.
         val captures = selected.map { item ->
             TooltipCapture.capture(item.stack).exceptionally {
                 OdysseyDiagnostics.logger.debug("[Odyssey Mod] Tooltip image unavailable", it)
@@ -54,10 +54,8 @@ internal object ItemSharing {
             }
         }
         CompletableFuture.allOf(*captures.toTypedArray()).whenComplete { _, _ ->
-            Minecraft.getInstance().execute {
-                pendingCaptures -= 1
-                finish(selected.zip(captures) { item, capture -> item.preview(capture.join()) })
-            }
+            finish(selected.zip(captures) { item, capture -> item.preview(capture.getNow(null)) })
+            Minecraft.getInstance().execute { pendingCaptures -= 1 }
         }
     }
 

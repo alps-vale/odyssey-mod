@@ -8,6 +8,7 @@ import net.minecraft.network.chat.ComponentSerialization
 import net.minecraft.network.chat.HoverEvent
 import net.minecraft.network.chat.MutableComponent
 import net.minecraft.server.Bootstrap
+import org.odyssey.mod.network.ChatOrigin
 import org.odyssey.mod.network.GuildEvent
 import org.odyssey.mod.network.GuildRank
 import org.odyssey.mod.network.GuildResource
@@ -29,6 +30,33 @@ import kotlin.test.assertNull
  *   capture and wrapped packets in Sequoia-mod `GuildBankTrackerTest`.
  */
 class GuildEventParserTest {
+    @Test
+    fun `a local departure follows the kick target or the verified leaver including nicknames`() {
+        val origin = ChatOrigin("play.wynncraft.com", 0, 1)
+        val actors = GuildEventActors()
+        actors.learn(origin, "River Stone", "Alice")
+        val kick = GuildEvent.MemberKicked("Bob", "River Stone")
+        assertEquals(true, actors.isDeparture(origin, kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, kick, "Bob", "Bob"))
+        assertEquals(true, actors.isDeparture(origin, GuildEvent.MemberLeft("River Stone"), "Alice", "alice"))
+        assertEquals(false, actors.isDeparture(origin, GuildEvent.MemberJoined("Alice"), "Alice", "Alice"))
+        assertEquals(false, actors.isDeparture(origin.copy(scope = 1), kick, "Bob", "Alice"))
+    }
+
+    @Test
+    fun `personal membership notices are separate from guild events and player text`() {
+        fun notice(action: String) = Component.literal("You have $action ").withColor(DARK_AQUA)
+            .append(Component.literal("River Lodge").withColor(GUILD_AQUA)).append("!")
+        assertEquals(GuildChange(null), GuildEventParser.personalChange(notice("left")))
+        assertEquals(GuildChange("River Lodge"), GuildEventParser.personalChange(notice("joined")))
+        assertNull(GuildEventParser.parse(notice("joined")))
+        assertNull(GuildEventParser.personalChange(notice("left").withColor(YELLOW)))
+        assertNull(GuildEventParser.personalChange(notice("joined").append(" more")))
+        assertNull(GuildEventParser.personalChange(system("Alice has left the guild")))
+        assertNull(GuildEventParser.personalChange(system("Alice: You have joined River Lodge!")))
+        assertNull(GuildEventParser.personalChange(Component.literal("Alice: ").withColor(DARK_AQUA).append(notice("left"))))
+    }
+
     @Test
     fun `actor evidence comes only from the acting player's own span`() {
         fun named(text: String, hover: String? = null, insertion: String? = null): MutableComponent =
