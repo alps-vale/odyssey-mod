@@ -36,11 +36,26 @@ class GuildEventParserTest {
         val actors = GuildEventActors()
         actors.learn(origin, "River Stone", "Alice")
         val kick = GuildEvent.MemberKicked("Bob", "River Stone")
-        assertEquals(true, actors.isDeparture(origin, kick, "Bob", "Alice"))
-        assertEquals(false, actors.isDeparture(origin, kick, "Bob", "Bob"))
-        assertEquals(true, actors.isDeparture(origin, GuildEvent.MemberLeft("River Stone"), "Alice", "alice"))
-        assertEquals(false, actors.isDeparture(origin, GuildEvent.MemberJoined("Alice"), "Alice", "Alice"))
-        assertEquals(false, actors.isDeparture(origin.copy(scope = 1), kick, "Bob", "Alice"))
+        val plain = Component.literal("Bob has kicked River Stone from the guild")
+        assertEquals(true, actors.isDeparture(origin, plain, kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, plain, kick, "Bob", "Bob"))
+        assertEquals(true, actors.isDeparture(origin, plain, GuildEvent.MemberLeft("River Stone"), "Alice", "alice"))
+        assertEquals(false, actors.isDeparture(origin, plain, GuildEvent.MemberJoined("Alice"), "Alice", "Alice"))
+        assertEquals(false, actors.isDeparture(origin.copy(scope = 1), plain, kick, "Bob", "Alice"))
+    }
+
+    @Test
+    fun `a kick names its target's real account even when the nickname was never seen in chat`() {
+        val origin = ChatOrigin("play.wynncraft.com", 0, 1)
+        val actors = GuildEventActors()
+        val kick = GuildEvent.MemberKicked("Bob", "River Stone")
+        fun packet(realName: String) = Component.literal("Bob has kicked ")
+            .append(Component.literal("River Stone").withStyle { it.withHoverEvent(HoverEvent.ShowText(Component.literal(realName))) })
+            .append(" from the guild")
+        assertEquals(true, actors.isDeparture(origin, packet("River Stone's real name is Alice"), kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, packet("River Stone's real name is Carol"), kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, packet("Alice"), kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, packet("Bob's real name is Alice"), kick, "Bob", "Alice"))
     }
 
     @Test

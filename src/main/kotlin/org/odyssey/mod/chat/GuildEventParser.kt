@@ -92,14 +92,21 @@ internal object GuildEventParser {
             ?: return ActorEvidence.Absent
         val span = spanAt(component, start)?.takeIf { literal(it) == actor && it.siblings.isEmpty() }
             ?: return ActorEvidence.Absent
-        val shown = (span.style.hoverEvent as? HoverEvent.ShowText)?.value?.string?.let { hover ->
-            hover.removePrefix("$actor's real name is ").takeIf { it != hover && isMinecraftUsername(it) }
-        }
+        val shown = hoveredName(span, actor)
         val inserted = span.style.insertion?.takeIf(::isMinecraftUsername)
         if (shown != null && inserted != null && !shown.equals(inserted, ignoreCase = true)) return ActorEvidence.Conflicting
         val username = if (event.actorMayBeGuild) shown else shown ?: inserted
         return username?.let(ActorEvidence::Named) ?: ActorEvidence.Absent
     }
+
+    fun realName(component: Component, nickname: String): String? =
+        hoveredName(component, nickname)?.takeIf { literal(component) == nickname }
+            ?: component.siblings.firstNotNullOfOrNull { realName(it, nickname) }
+
+    private fun hoveredName(component: Component, nickname: String): String? =
+        (component.style.hoverEvent as? HoverEvent.ShowText)?.value?.string?.let { hover ->
+            hover.removePrefix("$nickname's real name is ").takeIf { it != hover && isMinecraftUsername(it) }
+        }
 
     // The literal whose text begins exactly at `start` in the component's string, if one does.
     private fun spanAt(component: Component, start: Int): Component? {

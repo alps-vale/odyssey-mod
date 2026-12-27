@@ -203,7 +203,7 @@ object OdysseyMod : ClientModInitializer {
         if (!BridgeClient.isWynncraftAddress(address)) return
         val origin = bridge.chatOrigin(address)
         val actor = guildEventActors.actorFor(origin, packet, event)
-        if (guildEventActors.isDeparture(origin, event, actor, minecraft.user.name)) {
+        if (guildEventActors.isDeparture(origin, packet, event, actor, minecraft.user.name)) {
             guildChanged(null)
             return
         }
