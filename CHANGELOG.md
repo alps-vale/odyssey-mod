@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.21
+
+- Updates reach you sooner. Odyssey looks for a new version every time you start the game and about every 10 minutes while you play, and always installs the newest one when you quit.
+
 ## 0.3.20
 
 - Updates need nothing from you anymore. Odyssey downloads them while you play, installs them when you quit, and tells you once when you're on the new version.

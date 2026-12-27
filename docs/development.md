@@ -161,22 +161,34 @@ PRISM_ROOT = "/path/to/PrismLauncher"
 
 `ODYSSEY_BACKEND_URL` and `ODYSSEY_VERSION` can also be overridden there or in the
 environment. `ODYSSEY_DEVELOPMENT` defaults to `false`; set it to `true` for a development
-build. Release builds take their version from the tag. The `install`, `menu`,
+build. The version comes from `CHANGELOG.md` in CI. The `install`, `menu`,
 and `launch` tasks change the configured PrismLauncher instance; the checks do not.
 
 ## CI
 
-CI builds the mod and runs the full test suite on Linux. Windows and macOS
-(Apple Silicon and Intel) run compiled updater checks from that build.
-Tools and Gradle state are cached; only `main` writes shared caches.
-Superseded PR checks are cancelled. Release jobs publish the tested Linux JAR
-without rebuilding it, after every platform check passes.
+Every version is built and tested once, in the pull request. The JAR is kept under the
+Git tree it was built from. After the merge, `main` has the same tree, so a release
+publishes that exact file instead of building it again.
+
+- The version comes from the top of `CHANGELOG.md`. Once it is released, builds are marked
+  `-SNAPSHOT` until the next version is added.
+- Windows and macOS run the compiled updater checks when the updater, its tests or the
+  build changed since they last passed on `main`. Apple Silicon runs them on `main` only
+  and never holds up a release, because GitHub often has none free.
+- Loom's, Gradle's and Mise's caches are written by `main` and read by pull requests.
 
 ## Publishing
 
-Update `CHANGELOG.md`, then push an annotated `vMAJOR.MINOR.PATCH` tag from `main`,
-using that version's changelog as the tag message. CI creates the GitHub release
-and posts the changelog, version download link, and runnable JAR to Discord as Wayfinder.
+Add the next version to `CHANGELOG.md` in the pull request. After the merge, run
+
+```sh
+mise run release
+```
+
+from an up-to-date `main`. It pushes an annotated tag with that changelog and waits until
+players can update, about half a minute. CI fetches the tested JAR by its tree, signs the
+update manifest and creates the GitHub release. The post to Discord follows by itself.
+If the branch was not up to date when it was merged, CI waits for `main`'s own build.
 
 Repository Actions secrets:
 

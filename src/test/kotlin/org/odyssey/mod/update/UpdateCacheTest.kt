@@ -21,7 +21,7 @@ class UpdateCacheTest {
         val cache = UpdateCache(root) { now }
         val first = cache.read(false) { byteArrayOf(1) to byteArrayOf(2) }!!
         cache.save(first.first, first.second)
-        now = now.plus(24, ChronoUnit.MINUTES)
+        now = now.plus(4, ChronoUnit.MINUTES)
         assertContentEquals(byteArrayOf(1), cache.read(false) { error("Reuse recent metadata") }!!.first)
         now = now.plus(1, ChronoUnit.MINUTES)
         assertContentEquals(byteArrayOf(3), cache.read(false) { byteArrayOf(3) to byteArrayOf(4) }!!.first)

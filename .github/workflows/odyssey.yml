@@ -21,13 +21,16 @@ concurrency:
 
 jobs:
   build:
+    if: "!startsWith(github.ref, 'refs/tags/')"
     name: build (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    outputs:
+      updater-key: ${{ steps.source.outputs.updater }}
+      updater-verified: ${{ steps.verified.outputs.cache-hit }}
     steps:
       # actions/checkout v7.0.1; action.yml runs on node24.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ startsWith(github.ref, 'refs/tags/v') && '0' || '1' }}
           persist-credentials: false
 
       # jdx/mise-action v5.1.1; action.yml runs on node24.
@@ -48,25 +51,45 @@ jobs:
         with:
           cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
-      - name: Verify tag provenance and select mod version
-        if: startsWith(github.ref, 'refs/tags/v')
-        id: release
-        env:
-          TAG: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: loom
+        with:
+          path: .gradle/loom-cache
+          key: loom-${{ hashFiles('build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: loom-
+
+      - name: Identify the source
+        id: source
         shell: bash
         run: |
-          git merge-base --is-ancestor "$SHA" origin/main
-          version="$(mise run --quiet release-version --tag "$TAG")"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
+            echo "version=$(mise run --quiet build-version)"
+            echo "updater=updater-$(git ls-files -s -- '*/mod/update/*' '*/OdysseyConfig*' '*/OdysseyDiagnostics*' '*/odyssey-update.pub' ci/native_tests.py build.gradle.kts mise.lock | sha256sum | cut -c1-40)"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: verified
+        with:
+          path: build/updater-verified
+          key: ${{ steps.source.outputs.updater }}
+          lookup-only: true
 
       - name: Build, test, and lint
         env:
-          ODYSSEY_VERSION: ${{ steps.release.outputs.version }}
+          ODYSSEY_VERSION: ${{ steps.source.outputs.version }}
         shell: bash
         run: mise run ci
 
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.loom.outputs.cache-hit != 'true'
+        # zizmor: ignore[cache-poisoning] -- Main only.
+        with:
+          path: .gradle/loom-cache
+          key: ${{ steps.loom.outputs.cache-primary-key }}
+
       - name: Retain compiled native updater checks
+        if: steps.verified.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-updater-tests
@@ -88,20 +111,20 @@ jobs:
 
       - name: Validate and record the remapped artifact
         env:
-          SHA: ${{ github.sha }}
-          ODYSSEY_VERSION: ${{ steps.release.outputs.version }}
+          TREE: ${{ steps.source.outputs.tree }}
+          ODYSSEY_VERSION: ${{ steps.source.outputs.version }}
         shell: bash
-        run: mise run --quiet release-artifact --jar build/libs/odyssey-mod.jar --metadata build/libs/release-artifact.json --source-sha "$SHA"
+        run: mise run --quiet release-artifact --jar build/libs/odyssey-mod.jar --metadata build/libs/release-artifact.json --source-tree "$TREE"
 
       # actions/upload-artifact v7.0.2; action.yml runs on node24.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: odyssey-remapped-jar
+          name: odyssey-${{ steps.source.outputs.tree }}
           path: |
             build/libs/odyssey-mod.jar
             build/libs/release-artifact.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
   publisher-preflight:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -131,10 +154,11 @@ jobs:
   native:
     name: updater (${{ matrix.runner }})
     needs: build
+    if: needs.build.outputs.updater-verified != 'true'
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, macos-15, macos-15-intel]
+        runner: [windows-2025, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,48 +192,60 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  remember-updater:
     needs: [build, native]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    concurrency:
-      group: odyssey-release-${{ github.ref }}
-      cancel-in-progress: false
-    permissions:
-      contents: write
-      id-token: write
     steps:
-      # actions/checkout v7.0.1; action.yml runs on node24.
+      - run: mkdir -p build && date -u > build/updater-verified
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # zizmor: ignore[cache-poisoning] -- Main only, after both native checks passed.
+        with:
+          path: build/updater-verified
+          key: ${{ needs.build.outputs.updater-key }}
+
+  updater-arm:
+    name: apple silicon (not blocking)
+    needs: [build, native]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
           persist-credentials: false
-
-      # jdx/mise-action v5.1.1; action.yml runs on node24.
       - uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
-        # zizmor: ignore[cache-poisoning] -- Tag-only publisher restores trusted main caches and never saves.
+        # zizmor: ignore[cache-poisoning] -- Main only.
         with:
           version: 2026.10.3
           install_args: --locked java python
           cache: true
-          cache_save: false
           cache_key: "odyssey-mise-v3-{{version}}-{{platform}}-${{ hashFiles('mise.lock') }}"
           github_token: ""
-
-      # actions/download-artifact v8.0.1; action.yml runs on node24.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: odyssey-remapped-jar
-          path: release-artifact
+          name: native-updater-tests
+          path: build/native-tests
+      - run: mise run test-native
 
-      - name: Verify promoted artifact
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the build that passed for this exact source
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
         run: |
-          version="$(mise run --quiet release-version --tag "$TAG")"
-          mise run --quiet verify-release-artifact --jar release-artifact/odyssey-mod.jar --metadata release-artifact/release-artifact.json --version "$version" --source-sha "$SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          python3 ci/release.py tested-build --repository "$GITHUB_REPOSITORY" --tag "$TAG" --output release-artifact
 
       - name: Sign stable update manifest
         if: "!contains(github.ref_name, '-')"
@@ -217,8 +253,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           ODYSSEY_UPDATE_SIGNING_KEY: ${{ secrets.ODYSSEY_UPDATE_SIGNING_KEY }}
         run: |
-          mise run --quiet update-manifest --jar release-artifact/odyssey-mod.jar --tag "$TAG" --output release-artifact/update.manifest
-          mise run --quiet sign-update-manifest release-artifact/update.manifest src/main/resources/odyssey-update.pub
+          python3 ci/update_manifest.py --jar release-artifact/odyssey-mod.jar --tag "$TAG" --output release-artifact/update.manifest
+          "$JAVA_HOME_21_X64/bin/java" ci/ReleaseSigner.java release-artifact/update.manifest src/main/resources/odyssey-update.pub
 
       - name: Create release and upload the same runnable JAR
         env:
@@ -226,8 +262,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           assets=(release-artifact/odyssey-mod.jar)
+          kind=(--prerelease --latest=false)
           if [[ "$TAG" != *-* ]]; then
             assets+=(release-artifact/update.manifest release-artifact/update.manifest.sig)
+            kind=(--latest)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             mkdir -p existing-release-asset
@@ -240,18 +278,25 @@ jobs:
                 gh release upload "$TAG" "$asset"
               fi
             done
-          elif [[ "$TAG" == v0.1.0 ]]; then
-            gh release create "$TAG" "${assets[@]}" --verify-tag --draft=false --prerelease=false --latest --title "Odyssey $TAG" --notes-file CHANGELOG.md
-          elif [[ "$TAG" == *-* ]]; then
-            gh release create "$TAG" "${assets[@]}" --verify-tag --draft=false --title "Odyssey $TAG" --notes-from-tag --prerelease --latest=false
           else
-            gh release create "$TAG" "${assets[@]}" --verify-tag --draft=false --prerelease=false --latest --title "Odyssey $TAG" --notes-from-tag
+            gh release create "$TAG" "${assets[@]}" --verify-tag "${kind[@]}" --title "Odyssey $TAG" --notes-from-tag
           fi
 
+  announce:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Announce release to Discord and verify readback
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          REPOSITORY: ${{ github.repository }}
-          SOURCE_SHA: ${{ github.sha }}
-        run: mise run --quiet release-announce --tag "$TAG" --repository "$REPOSITORY" --source-sha "$SOURCE_SHA" --jar release-artifact/odyssey-mod.jar
+          ODYSSEY_ANNOUNCEMENTS_URL: https://odyssey.notes.supply/api/v1/automations/releases/messages
+        run: |
+          gh release download "$TAG" --pattern odyssey-mod.jar --dir release-artifact
+          python3 ci/release.py announce --tag "$TAG" --repository "$GITHUB_REPOSITORY" --source-sha "$GITHUB_SHA" --jar release-artifact/odyssey-mod.jar

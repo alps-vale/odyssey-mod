@@ -16,7 +16,7 @@ internal class UpdateCache(directory: Path, private val now: () -> Instant = Ins
         Files.createDirectories(directory)
         val recent = runCatching {
             val age = Duration.between(Instant.parse(Files.readString(stamp)), now())
-            !age.isNegative && age < Duration.ofMinutes(25)
+            !age.isNegative && age < Duration.ofMinutes(5)
         }.getOrDefault(false)
         if (!manual && recent) {
             if (!Files.exists(manifest) || !Files.exists(signature)) return null

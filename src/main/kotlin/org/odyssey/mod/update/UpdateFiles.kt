@@ -12,7 +12,7 @@ internal data class VerifiedUpdate(val manifest: UpdateManifest, val bytes: Byte
 /** Verified release metadata and the installed JAR, separate from notification/check scheduling. */
 internal interface UpdateFiles {
     val canDownload: Boolean
-    fun latest(manual: Boolean): VerifiedUpdate?
+    fun latest(fresh: Boolean): VerifiedUpdate?
     fun pending(): VerifiedUpdate?
     fun wasRolledBack(): Boolean
     fun consumeInstalledVersion(): String?
@@ -33,8 +33,8 @@ internal class FabricUpdateFiles : UpdateFiles {
     override fun cancel(transaction: String) = UpdateApplier.cancel(requireNotNull(target), transaction)
     override fun countInterruption() = UpdateApplier.countInterruption(requireNotNull(target))
 
-    override fun latest(manual: Boolean): VerifiedUpdate? {
-        val (bytes, signature) = cache.read(manual) {
+    override fun latest(fresh: Boolean): VerifiedUpdate? {
+        val (bytes, signature) = cache.read(fresh) {
             val latest = UpdateManifest.RELEASES + "latest/download/"
             transport.bytes(URI.create(latest + "update.manifest"), UpdateManifest.MAX_MANIFEST) to
                 transport.bytes(URI.create(latest + "update.manifest.sig"), 64)

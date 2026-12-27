@@ -48,11 +48,11 @@ internal class OdysseyUpdater(
         val pending = files.pending()
         if (pending == null && files.consumeInstalledVersion() == version)
             notify(UpdateNotice("Updated to v$version.", UpdateNotice.Action.Notes(version)))
-        if (pending != null || checksEnabled) runInBackground(pending)
+        if (pending != null || checksEnabled) runInBackground(pending, fresh = true)
     }
 
-    private fun runInBackground(pending: VerifiedUpdate? = files.pending()) {
-        if (pending == null || readyVersion != null) return checkRelease(false)
+    private fun runInBackground(pending: VerifiedUpdate? = files.pending(), fresh: Boolean = false) {
+        if (pending == null || readyVersion != null) return checkRelease(false, fresh = fresh)
         val offered = pending.manifest.version()
         if (!shouldInstall || !files.canDownload) {
             status = UpdateNotice("The last update didn't install. Try again?", UpdateNotice.Action.Download(offered), true)
@@ -163,12 +163,17 @@ internal class OdysseyUpdater(
         }
     }
 
-    private fun checkRelease(manual: Boolean, offer: Boolean = true) {
-        if (readyVersion != null || files.pending() != null) {
+    private fun checkRelease(manual: Boolean, offer: Boolean = true, fresh: Boolean = manual) {
+        if (readyVersion != null) {
+            if (automaticTransaction != null && shouldInstall) replaceWaitingUpdate(fresh)
             if (manual) notify(status)
             return
         }
-        val release = files.latest(manual) ?: return
+        if (files.pending() != null) {
+            if (manual) notify(status)
+            return
+        }
+        val release = files.latest(fresh) ?: return
         candidate = null
         val latest = release.manifest.version()
         if (!UpdateCompatibility.newer(latest, version)) {
@@ -193,6 +198,17 @@ internal class OdysseyUpdater(
         if (offer && (announced.add(latest) || manual)) notify(status)
     }
 
+    private fun replaceWaitingUpdate(fresh: Boolean) {
+        val release = files.latest(fresh) ?: return
+        if (!UpdateCompatibility.newer(release.manifest.version(), readyVersion ?: return) || files.missing(release) != null) return
+        synchronized(scheduling) {
+            files.cancel(automaticTransaction ?: return)
+            automaticTransaction = null
+            readyVersion = null
+        }
+        stage(release, background = true)
+    }
+
     private fun reportMissing(release: VerifiedUpdate, manual: Boolean): Boolean {
         val missing = files.missing(release) ?: return false
         val latest = release.manifest.version()
@@ -205,8 +221,8 @@ internal class OdysseyUpdater(
         nextCheck?.cancel(false)
         nextCheck = null
         if (!checksEnabled || closed) return@synchronized
-        // Sleep between requests, add jitter, and back off failures up to four hours.
-        val minutes = (Random.nextLong(25, 36) * (1L shl failures.coerceAtMost(4))).coerceAtMost(240)
+        // Sleep between requests, add jitter, and back off failures up to three hours.
+        val minutes = (Random.nextLong(8, 13) * (1L shl failures.coerceAtMost(4))).coerceAtMost(240)
         nextCheck = worker.schedule({
             submit(false, automaticRun = true) { if (checksEnabled) runInBackground() }
         }, minutes, TimeUnit.MINUTES)

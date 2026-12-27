@@ -47,6 +47,59 @@ class ReleaseValidationTests(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaises(release.ReleaseError):
                 release.parse_tag(tag)
 
+    def test_the_changelog_names_the_version_and_its_notes(self) -> None:
+        text = "# Changelog\n\n## 0.4.0\n\n- New.\n- Better.\n\n## 0.3.9\n\n- Old.\n"
+        self.assertEqual(release.changelog_release(text), ("0.4.0", "- New.\n- Better."))
+        for broken in ("# Changelog\n", "## next\n\n- New.\n", "## 0.4.0\n\n## 0.3.9\n\n- Old.\n"):
+            with self.subTest(broken=broken), self.assertRaises(release.ReleaseError):
+                release.changelog_release(broken)
+
+    def test_only_an_unreleased_or_the_released_commit_builds_the_real_version(self) -> None:
+        with patch.object(release, "Path") as path, \
+                patch.object(release, "_git", return_value="here"), patch.object(release, "tag_commit") as tag:
+            path.return_value.read_text.return_value = "## 0.4.0\n\n- New.\n"
+            for commit, version in ((None, "0.4.0"), ("here", "0.4.0"), ("elsewhere", "0.4.0-SNAPSHOT")):
+                tag.return_value = commit
+                with self.subTest(commit=commit):
+                    self.assertEqual(release.build_version(), version)
+
+    def _found(self, artifacts: list[dict], runs: dict[int, dict], jobs: dict[int, list[dict]]):
+        def gh(_, path: str) -> str:
+            if "/artifacts?" in path:
+                return json.dumps({"artifacts": artifacts})
+            run = int(path.split("/runs/")[1].split("/")[0])
+            return json.dumps({"jobs": jobs[run]} if "/jobs" in path else {"id": run, **runs[run]})
+        with patch.object(release, "_gh", side_effect=gh):
+            return release.tested_build("team/mod", "abc")
+
+    def test_a_release_takes_only_a_build_of_ours_whose_checks_passed(self) -> None:
+        ours = {"head_repository": {"id": 1}, "repository": {"id": 1}, "event": "pull_request",
+                "path": ".github/workflows/odyssey.yml"}
+        artifact = {"id": 7, "expired": False, "workflow_run": {"id": 5}}
+        good = [{"name": "build (ubuntu-24.04)", "conclusion": "success"}, {"name": "updater (windows-2025)", "conclusion": "success"}]
+        self.assertEqual(self._found([artifact], {5: ours}, {5: good}), (7, True))
+        self.assertEqual(self._found([artifact], {5: ours}, {5: [good[0], {**good[1], "conclusion": "skipped"}]}), (7, True))
+        self.assertEqual(self._found([artifact], {5: ours}, {5: [good[0], {**good[1], "conclusion": "failure"}]}), (7, False))
+        self.assertEqual(self._found([artifact], {5: ours}, {5: [good[0], {**good[1], "conclusion": None}]}), (7, None))
+        self.assertEqual(self._found([artifact], {5: ours}, {5: good[1:]}), (7, None))
+        for change in ({"head_repository": {"id": 2}}, {"path": ".github/workflows/other.yml"}, {"event": "pull_request_target"}):
+            with self.subTest(change=change):
+                self.assertIsNone(self._found([artifact], {5: {**ours, **change}}, {5: good}))
+        self.assertIsNone(self._found([{**artifact, "expired": True}], {5: ours}, {5: good}))
+        second = {"id": 8, "expired": False, "workflow_run": {"id": 6}}
+        self.assertEqual(self._found([artifact, second], {5: ours, 6: {**ours, "event": "push"}},
+                                     {5: [{**good[0], "conclusion": "failure"}], 6: good}), (8, True))
+
+    def test_a_promoted_build_must_match_its_version_and_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            jar, record = Path(temp_dir) / release.JAR_NAME, Path(temp_dir) / "release-artifact.json"
+            self._jar(jar)
+            record.write_text(json.dumps({**release.validate_jar(jar, "1.2.3"), "source_tree": "abc"}))
+            release.verify_artifact(jar, record, "1.2.3", "abc")
+            for version, tree in (("1.2.4", "abc"), ("1.2.3", "def")):
+                with self.subTest(version=version, tree=tree), self.assertRaises(release.ReleaseError):
+                    release.verify_artifact(jar, record, version, tree)
+
     def _jar(self, path: Path, version: str = "1.2.3") -> None:
         manifest = {
             "id": "odyssey",

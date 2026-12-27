@@ -55,6 +55,38 @@ class OdysseyUpdaterTest {
         assertEquals(listOf("txn-0.3.4"), s.files.cancelled)
     }
 
+    @Test fun `a newer release replaces the automatic update that is still waiting`() = session { s ->
+        s.updater.start()
+        s.drain()
+        s.files.release = release("0.3.5")
+        s.poll()
+        assertEquals(listOf("0.3.4", "0.3.5"), s.files.downloads)
+        assertEquals(listOf("txn-0.3.4"), s.files.cancelled)
+        assertTrue("0.3.5" in s.updater.status.text)
+        s.poll()
+        assertEquals(2, s.files.downloads.size)
+        assertTrue(s.notices.isEmpty())
+    }
+
+    @Test fun `an update the player asked for is never swapped`() = session { s ->
+        s.updater.start()
+        s.drain()
+        s.updater.download("0.3.4")
+        s.drain()
+        s.files.release = release("0.3.5")
+        s.poll()
+        assertEquals(listOf("0.3.4"), s.files.downloads)
+        assertTrue(s.files.cancelled.isEmpty())
+    }
+
+    @Test fun `every start looks for a release and later checks may use the last answer`() = session { s ->
+        s.files.release = release("0.3.3")
+        s.updater.start()
+        s.drain()
+        s.poll()
+        assertEquals(listOf(true, false), s.files.checks)
+    }
+
     @Test fun `an update found locked at startup resumes at the next check`() = session { s ->
         s.files.pendingRelease = release("0.3.4")
         s.files.locked = true
@@ -101,7 +133,7 @@ class OdysseyUpdaterTest {
         s.drain()
         assertEquals(listOf(UpdateNotice.Action.Download("0.3.4")), s.notices.map { it.action })
         assertEquals(0, s.files.downloads.size)
-        assertTrue(s.worker.timers.last().minutes in 25..35)
+        assertTrue(s.worker.timers.last().minutes in 8..12)
 
         s.poll()
         assertEquals(1, s.notices.size)
@@ -198,13 +230,13 @@ class OdysseyUpdaterTest {
         s.files.unavailable = true
         s.updater.start()
         s.drain()
-        assertTrue(s.worker.timers.last().minutes in 50..70)
+        assertTrue(s.worker.timers.last().minutes in 16..24)
         assertTrue(s.notices.isEmpty())
         repeat(4) { s.poll() }
-        assertEquals(240, s.worker.timers.last().minutes)
+        assertTrue(s.worker.timers.last().minutes in 128..192)
         s.files.unavailable = false
         s.poll()
-        assertTrue(s.worker.timers.last().minutes in 25..35)
+        assertTrue(s.worker.timers.last().minutes in 8..12)
         assertEquals(UpdateNotice.Action.Download("0.3.4"), s.notices.single().action)
         assertTrue(s.files.downloads.isEmpty())
     }
@@ -396,8 +428,8 @@ class OdysseyUpdaterTest {
         var beforeLatest: () -> Unit = {}
         val checks = mutableListOf<Boolean>()
         val downloads = mutableListOf<String>()
-        override fun latest(manual: Boolean): VerifiedUpdate {
-            checks.add(manual)
+        override fun latest(fresh: Boolean): VerifiedUpdate {
+            checks.add(fresh)
             beforeLatest()
             if (unavailable) throw IOException("Fixture release host unavailable")
             return release
