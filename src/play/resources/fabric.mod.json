@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "odyssey-play",
+  "version": "1.0.0",
+  "environment": "client",
+  "entrypoints": { "client": [{ "adapter": "kotlin", "value": "org.odyssey.play.PlayControl" }] },
+  "mixins": ["odyssey-play.mixins.json"],
+  "depends": { "odyssey": "*" }
+}

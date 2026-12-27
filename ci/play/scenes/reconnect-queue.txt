@@ -1,0 +1,8 @@
+about A reconnect with 60 queued lines must deliver every line
+link down
+repeat 60 say Brannoc "queued line {n:02}"
+link up
+wait connected in=60
+repeat 60 expect discord "queued line {n:02}" in=90
+open chat
+shot reconnect-queue

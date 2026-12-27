@@ -1,0 +1,16 @@
+about An ordinary conversation in both directions, with a reply, emoji and an item
+say Brannoc "anyone up for a raid at 9? we still need a healer"
+expect discord "Brannoc: anyone up for a raid at 9?" in=4
+say Ysolde "omw, just restocking pots first" nick=Stormwarden
+expect discord "Ysolde: omw, just restocking pots first" in=4
+discord Wren "I can heal 🔥 ping me at the portal" reply="anyone up for a raid"
+expect game "Wren: I can heal 🔥 ping me at the portal" in=2
+expect game "Brannoc anyone up for a raid at 9?" in=2
+type "/g thanks Wren, see you there"
+expect discord "Odyssey_Scout: thanks Wren, see you there" in=4
+say Brannoc "found this on the way" item="Corkian Blade"
+expect discord "[Corkian Blade] [1 picture]" in=5
+observe Thessaly "gl on the raid alps"
+expect game "Thessaly: gl on the raid alps" in=4
+open chat
+shot conversation

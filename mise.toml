@@ -52,11 +52,11 @@ env.ODYSSEY_DEVELOPMENT = "true"
 run = "./gradlew runClient"
 run_windows = "cmd.exe /d /c gradlew.bat runClient"
 
-[tasks.reply-lab-client]
-description = "Launch an isolated client against the local bridge lab (see ci/reply_lab.py)"
-env.ODYSSEY_DEVELOPMENT = "true"
-run = "./gradlew runReplyLab"
-run_windows = "cmd.exe /d /c gradlew.bat runReplyLab"
+[tasks.play]
+description = "Play the mod in a real client without a window or sound: up, run SCENE, reload, down (see docs/development.md)"
+tools = { "github:theseus-rs/postgresql-binaries" = "18.3.1" }
+raw_args = true
+run = "python ci/play"
 
 [tasks.ci]
 description = "Run workflow lint and the complete Gradle build/test graph"

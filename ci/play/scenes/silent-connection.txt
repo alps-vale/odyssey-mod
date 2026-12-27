@@ -1,0 +1,8 @@
+about A connection that dies without closing must be noticed and replaced
+say Brannoc "before the silence"
+expect discord "before the silence"
+link silent
+say Brannoc "said into the silence"
+expect discord "said into the silence" in=90
+open chat
+shot silent-connection

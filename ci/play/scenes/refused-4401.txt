@@ -1,0 +1,7 @@
+about A session refused once with 4401 must come back by itself
+link refuse 4401
+wait refused in=30
+say Brannoc "said after the 4401"
+expect discord "said after the 4401" in=45
+open chat
+shot refused-4401
