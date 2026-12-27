@@ -68,24 +68,24 @@ depends = ["workflow-lint", "test-release", "test-play", "build-ci"]
 
 [tasks.build-ci]
 description = "Build, test, and bundle compiled cross-platform updater checks"
-run = "./gradlew ci"
-run_windows = "cmd.exe /d /c gradlew.bat ci"
+run = "./gradlew ci --configuration-cache"
+run_windows = "cmd.exe /d /c gradlew.bat ci --configuration-cache"
 
 [tasks.test-native]
 description = "Run the compiled updater checks without Gradle or Minecraft"
 run = "python ci/native_tests.py"
 
-[tasks.release-version]
-description = "Validate a release tag and print its SemVer value"
-run = "python ci/release.py version"
+[tasks.build-version]
+description = "Print the version this checkout builds, from the top of CHANGELOG.md"
+run = "python ci/release.py build-version"
+
+[tasks.release]
+description = "Release main: tag it with its changelog and wait until players can update"
+run = "python ci/release.py cut"
 
 [tasks.release-artifact]
 description = "Validate the remapped build JAR and write its provenance record"
 run = "python ci/release.py artifact"
-
-[tasks.verify-release-artifact]
-description = "Verify a promoted JAR against its build provenance record"
-run = "python ci/release.py verify-artifact"
 
 [tasks.release-announce]
 description = "Announce a GitHub release to Discord and verify the message and attachments"

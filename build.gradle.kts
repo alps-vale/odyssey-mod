@@ -106,6 +106,7 @@ tasks.processResources {
 
 tasks.test {
     dependsOn(updateHelperJar)
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
     systemProperty("odyssey.helper.jar", updateHelperJar.get().archiveFile.get().asFile.absolutePath)
 }
 
@@ -190,16 +191,19 @@ val generateBackendConfig by tasks.registering {
     inputs.property("backend_url", backendUrl)
     inputs.property("development", developmentBuild)
     outputs.dir(generatedSources)
+    val sources = generatedSources
+    val url = backendUrl.toKotlinLiteral()
+    val development = developmentBuild
     doLast {
-        val packageDir = generatedSources.get().dir("org/odyssey/mod/generated").asFile
+        val packageDir = sources.get().dir("org/odyssey/mod/generated").asFile
         packageDir.mkdirs()
         packageDir.resolve("BuildConfig.kt").writeText(
             """
             package org.odyssey.mod.generated
 
             internal object BuildConfig {
-                const val BACKEND_URL: String = ${backendUrl.toKotlinLiteral()}
-                const val DEVELOPMENT: Boolean = ${developmentBuild.get()}
+                const val BACKEND_URL: String = $url
+                const val DEVELOPMENT: Boolean = ${development.get()}
             }
             """.trimIndent() + "\n"
         )
@@ -211,9 +215,10 @@ tasks.named("compileKotlin") {
 }
 
 tasks.processResources {
-    inputs.property("version", project.version)
+    val modVersion = project.version.toString()
+    inputs.property("version", modVersion)
     filesMatching("fabric.mod.json") {
-        expand("version" to project.version)
+        expand("version" to modVersion)
     }
 }
 

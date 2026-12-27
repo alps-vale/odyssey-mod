@@ -12,13 +12,13 @@ internal data class VerifiedUpdate(val manifest: UpdateManifest, val bytes: Byte
 /** Verified release metadata and the installed JAR, separate from notification/check scheduling. */
 internal interface UpdateFiles {
     val canDownload: Boolean
-    fun latest(manual: Boolean): VerifiedUpdate?
+    fun latest(fresh: Boolean): VerifiedUpdate?
     fun pending(): VerifiedUpdate?
     fun wasRolledBack(): Boolean
     fun consumeInstalledVersion(): String?
     fun missing(release: VerifiedUpdate): String?
     /** Returns the transaction owned by the launched helper, or null on cancellation. */
-    fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String?
+    fun download(release: VerifiedUpdate, background: Boolean, replaces: String? = null, canCommit: () -> Boolean): String?
     fun cancel(transaction: String)
     fun countInterruption(): Int
 }
@@ -33,8 +33,8 @@ internal class FabricUpdateFiles : UpdateFiles {
     override fun cancel(transaction: String) = UpdateApplier.cancel(requireNotNull(target), transaction)
     override fun countInterruption() = UpdateApplier.countInterruption(requireNotNull(target))
 
-    override fun latest(manual: Boolean): VerifiedUpdate? {
-        val (bytes, signature) = cache.read(manual) {
+    override fun latest(fresh: Boolean): VerifiedUpdate? {
+        val (bytes, signature) = cache.read(fresh) {
             val latest = UpdateManifest.RELEASES + "latest/download/"
             transport.bytes(URI.create(latest + "update.manifest"), UpdateManifest.MAX_MANIFEST) to
                 transport.bytes(URI.create(latest + "update.manifest.sig"), 64)
@@ -66,10 +66,13 @@ internal class FabricUpdateFiles : UpdateFiles {
         loader.allMods.associate { it.metadata.id to it.metadata.version.friendlyString } +
             ("java" to Runtime.version().feature().toString()))
 
-    override fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String? {
+    override fun download(release: VerifiedUpdate, background: Boolean, replaces: String?, canCommit: () -> Boolean): String? {
         val jar = requireNotNull(target) { "This instance needs a manual update." }
         val pending = pending()
-        if (pending == null) {
+        if (pending != null && replaces != null) {
+            if (!UpdateStager.replace(jar, replaces, release.manifest, release.bytes, release.signature, transport,
+                    { UpdateCompatibility.verifyMetadata(it, release.manifest) }, canCommit)) return null
+        } else if (pending == null) {
             if (!UpdateStager.stage(jar, release.manifest, release.bytes, release.signature, transport,
                     { UpdateCompatibility.verifyMetadata(it, release.manifest) }, canCommit)) return null
         } else require(pending.manifest == release.manifest && pending.bytes.contentEquals(release.bytes) &&

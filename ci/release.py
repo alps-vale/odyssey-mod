@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,6 +53,104 @@ def parse_tag(tag: str) -> str:
     return ".".join(match.group(index) for index in (1, 2, 3)) + (
         f"-{match.group(4)}" if match.group(4) else ""
     )
+
+
+def changelog_release(text: str) -> tuple[str, str]:
+    heading = re.search(r"^## (\S+)\n", text, re.MULTILINE)
+    if heading is None:
+        raise ReleaseError("CHANGELOG.md has no release heading.")
+    version = parse_tag(f"v{heading.group(1)}")
+    notes = re.split(r"^## ", text[heading.end():], maxsplit=1, flags=re.MULTILINE)[0].strip()
+    if not notes:
+        raise ReleaseError(f"CHANGELOG.md says nothing about {version}.")
+    return version, notes
+
+
+def _git(*arguments: str) -> str:
+    return subprocess.run(["git", *arguments], check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+
+
+def tag_commit(tag: str) -> str | None:
+    refs = dict(reversed(line.split("\t")) for line in
+                _git("ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}").splitlines())
+    return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}")
+
+
+def build_version() -> str:
+    version, _ = changelog_release(Path("CHANGELOG.md").read_text(encoding="utf-8"))
+    released = tag_commit(f"v{version}")
+    return version if released in (None, _git("rev-parse", "HEAD")) else f"{version}-SNAPSHOT"
+
+
+def passed(jobs: list[dict[str, Any]]) -> bool | None:
+    needed = [job for job in jobs if job["name"].startswith(("build", "updater ("))]
+    if not any(job["name"].startswith("build") for job in needed):
+        return None
+    if any(job["conclusion"] not in (None, "success", "skipped") for job in needed):
+        return False
+    return True if all(job["conclusion"] for job in needed) else None
+
+
+def tested_build(repository: str, version: str, tree: str) -> tuple[int, bool | None] | None:
+    found = json.loads(_gh("api", f"repos/{repository}/actions/artifacts?name=odyssey-{version}-{tree}&per_page=20"))["artifacts"]
+    waiting = None
+    for artifact in found:
+        run = json.loads(_gh("api", f"repos/{repository}/actions/runs/{artifact['workflow_run']['id']}"))
+        if (artifact["expired"] or run["head_repository"]["id"] != run["repository"]["id"]
+                or run["path"] != ".github/workflows/odyssey.yml" or run["event"] not in ("pull_request", "push")):
+            continue
+        jobs = json.loads(_gh("api", f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=50"))["jobs"]
+        result = passed(jobs)
+        if result:
+            return artifact["id"], True
+        waiting = waiting or (artifact["id"], result)
+    return waiting
+
+
+def fetch_tested_build(repository: str, tree: str, version: str, output: Path, patience: float) -> None:
+    deadline = time.monotonic() + patience
+    while True:
+        build = tested_build(repository, version, tree)
+        if build and build[1]:
+            break
+        if time.monotonic() >= deadline:
+            raise ReleaseError(f"No tested build of {version} from tree {tree}: " + ("its checks failed." if build and build[1] is False
+                                                                     else "its checks have not finished."))
+        time.sleep(3)
+    archive = subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{build[0]}/zip"], check=True,
+                             stdout=subprocess.PIPE).stdout
+    output.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+        for name in (JAR_NAME, "release-artifact.json"):
+            (output / name).write_bytes(bundle.read(name))
+    verify_artifact(output / JAR_NAME, output / "release-artifact.json", version, tree)
+
+
+def cut(repository: str) -> None:
+    _git("fetch", "--quiet", "--tags", "origin", "main")
+    if _git("status", "--porcelain") or _git("rev-parse", "HEAD") != _git("rev-parse", "origin/main"):
+        raise ReleaseError("Release from a clean checkout of origin/main.")
+    version, notes = changelog_release(Path("CHANGELOG.md").read_text(encoding="utf-8"))
+    tag = f"v{version}"
+    if tag_commit(tag):
+        raise ReleaseError(f"{tag} is already released. Add the next version to CHANGELOG.md first.")
+    started = time.monotonic()
+    _git("tag", "--annotate", tag, "--message", notes)
+    _git("push", "--quiet", "origin", tag)
+    print(f"{tag} pushed")
+    releases = f"https://github.com/{repository}/releases"
+    while time.monotonic() - started < 600:
+        time.sleep(2)
+        try:
+            if "-" in version:
+                _download(f"{releases}/download/{tag}/{JAR_NAME}")
+            elif f"\nversion={version}\n" not in "\n" + _download(f"{releases}/latest/download/update.manifest").decode():
+                continue
+            print(f"{tag} is out after {time.monotonic() - started:.0f} s")
+            return
+        except (OSError, ReleaseError):
+            continue
+    raise ReleaseError(f"{tag} did not appear within 10 minutes; see its workflow run.")
 
 
 def sha256_file(path: Path) -> str:
@@ -445,17 +545,17 @@ def announce(tag: str, repository: str, source_sha: str, jar_path: Path) -> str:
 
 def command_artifact(args: argparse.Namespace) -> None:
     identity = validate_jar(Path(args.jar), args.version)
-    identity.update({"source_sha": args.source_sha})
+    identity.update({"source_tree": args.source_tree})
     path = Path(args.metadata)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(identity, sort_keys=True))
 
 
-def command_verify_artifact(args: argparse.Namespace) -> None:
-    identity = validate_jar(Path(args.jar), args.version)
-    metadata = json.loads(Path(args.metadata).read_text(encoding="utf-8"))
-    if metadata != {**identity, "source_sha": args.source_sha}:
+def verify_artifact(jar: Path, record: Path, version: str, tree: str) -> None:
+    identity = validate_jar(jar, version)
+    metadata = json.loads(record.read_text(encoding="utf-8"))
+    if metadata != {**identity, "source_tree": tree}:
         raise ReleaseError("Promoted JAR does not match its build-job identity/digest record.")
     print(json.dumps(metadata, sort_keys=True))
 
@@ -471,12 +571,15 @@ def main() -> int:
     artifact_parser.add_argument("--version", default=os.environ.get("ODYSSEY_VERSION"),
                                  required=not os.environ.get("ODYSSEY_VERSION"))
     artifact_parser.add_argument("--metadata", required=True)
-    artifact_parser.add_argument("--source-sha", required=True)
-    verify_parser = commands.add_parser("verify-artifact", help="verify the promoted artifact")
-    verify_parser.add_argument("--jar", required=True)
-    verify_parser.add_argument("--metadata", required=True)
-    verify_parser.add_argument("--version", required=True)
-    verify_parser.add_argument("--source-sha", required=True)
+    artifact_parser.add_argument("--source-tree", required=True)
+    commands.add_parser("build-version", help="print the version this checkout builds")
+    fetch_parser = commands.add_parser("tested-build", help="download the build whose checks passed for this tree")
+    fetch_parser.add_argument("--repository", required=True)
+    fetch_parser.add_argument("--tag", required=True)
+    fetch_parser.add_argument("--output", type=Path, required=True)
+    fetch_parser.add_argument("--patience", type=float, default=600)
+    cut_parser = commands.add_parser("cut", help="tag main with its changelog and wait until players can update")
+    cut_parser.add_argument("--repository", default="alps-vale/odyssey-mod")
     announce_parser = commands.add_parser("announce", help="announce and verify a GitHub release")
     announce_parser.add_argument("--tag", required=True)
     announce_parser.add_argument("--repository", required=True)
@@ -490,8 +593,12 @@ def main() -> int:
             print(parse_tag(args.tag))
         elif args.command == "artifact":
             command_artifact(args)
-        elif args.command == "verify-artifact":
-            command_verify_artifact(args)
+        elif args.command == "build-version":
+            print(build_version())
+        elif args.command == "tested-build":
+            fetch_tested_build(args.repository, _git("rev-parse", "HEAD^{tree}"), parse_tag(args.tag), args.output, args.patience)
+        elif args.command == "cut":
+            cut(args.repository)
         else:
             print(announce(args.tag, args.repository, args.source_sha, Path(args.jar)))
     except (ReleaseError, OSError, json.JSONDecodeError, subprocess.SubprocessError) as error:
