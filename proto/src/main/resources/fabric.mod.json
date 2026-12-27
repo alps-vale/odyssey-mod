@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "odyssey-ui-proto",
+  "version": "0",
+  "name": "Odyssey UI prototype",
+  "environment": "client",
+  "license": "MIT",
+  "entrypoints": { "client": ["org.odyssey.proto.rig.Rig"] },
+  "mixins": ["odyssey-ui-proto.mixins.json"],
+  "depends": { "fabric-api": "*" }
+}
