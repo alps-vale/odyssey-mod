@@ -94,7 +94,7 @@ public final class Demo {
     private void layout() {
         stale = false;
         Ui.dirty = true;
-        quads.count = 0;
+        quads.clear();
         labels.clear();
         Gpu.clearPages();
         int w = 300 * s, h = 180 * s;

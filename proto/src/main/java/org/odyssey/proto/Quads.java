@@ -9,6 +9,11 @@ public final class Quads {
     public final ByteBuffer data = ByteBuffer.allocateDirect(BYTES * MAX).order(ByteOrder.nativeOrder());
     public int count;
 
+    public void clear() {
+        data.clear();
+        count = 0;
+    }
+
     public Quads add(int kind, float x, float y, float w, float h, int color) {
         if (count == MAX) throw new IllegalStateException("Too many quads");
         data.position(count++ * BYTES);

@@ -45,7 +45,7 @@ public final class Ui {
         float now = now();
         FRAME.putFloat(0, now).putFloat(4, now % 32).putFloat(16, 1f / Gpu.scale());
         frameBytes += Gpu.frame(FRAME);
-        if (dirty) quadBytes += Gpu.quads(QUADS.data.clear().limit(QUADS.count * Quads.BYTES));
+        if (dirty) quadBytes += Gpu.quads(QUADS.data.slice(0, QUADS.count * Quads.BYTES));
         dirty = false;
         Probe.end();
     }

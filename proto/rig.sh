@@ -34,6 +34,8 @@ if [[ $script == *wynn* ]]; then
     ln -s "$wynn" "$run/resourcepacks/wynncraft.zip"
     echo "[prefix]$(dirname "$wynn")" >"$run/allowed_symlinks.txt"
 fi
+packs='["vanilla","fabric"]'
+[[ -z ${START_PACK:-} ]] || packs="[\"vanilla\",\"fabric\",\"file/$START_PACK\"]"
 cat >"$run/options.txt" <<E2
 onboardAccessibility:false
 pauseOnLostFocus:false
@@ -46,7 +48,7 @@ guiScale:3
 enableVsync:false
 maxFps:250
 renderDistance:6
-resourcePacks:["vanilla","fabric"${START_PACK:+,"file/$START_PACK"}]
+resourcePacks:$packs
 E2
 
 runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}

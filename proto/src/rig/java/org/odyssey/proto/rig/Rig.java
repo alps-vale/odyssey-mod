@@ -29,7 +29,7 @@ public final class Rig implements ClientModInitializer {
         String script = System.getProperty("proto.rig", "");
         Thread.ofPlatform().daemon().name("rig").start(() -> {
             try {
-                until("world", 200, () -> mc.level != null && mc.player != null && !Game.loading());
+                until("world", 60, () -> mc.level != null && mc.player != null && !Game.loading());
                 Thread.sleep(4000);
                 say("backend " + call(Game::backend));
                 if (script.isEmpty()) {
