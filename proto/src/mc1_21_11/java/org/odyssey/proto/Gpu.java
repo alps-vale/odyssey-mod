@@ -20,6 +20,7 @@ import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
+import org.lwjgl.opengl.GL33;
 import org.odyssey.proto.rig.Probe;
 import org.odyssey.proto.rig.Timer;
 
@@ -29,6 +30,9 @@ public final class Gpu {
     private static final int[] COUNTS = new int[LAYERS.length];
     private static final GpuTextureView[] PAGES = new GpuTextureView[3];
     private static GpuBufferSlice frame, quads;
+    private static int query;
+    private static long since;
+    private static boolean seen;
 
     private Gpu() {}
 
@@ -45,6 +49,8 @@ public final class Gpu {
     }
 
     public static boolean compile() {
+        seen = false;
+        since = 0;
         if (FabricLoader.getInstance().isModLoaded("vulkanmod")) return false;
         try {
             boolean good = compiles(GLYPHS);
@@ -94,6 +100,19 @@ public final class Gpu {
         if (quads != null) pass.setUniform("UiQuads", quads);
         Probe.end();
     }
+
+    public static boolean watch(int kind) {
+        if (seen || kind != 0) return false;
+        if (query == 0) query = GL33.glGenQueries();
+        else if (since == 0) since = System.nanoTime();
+        else if (GL33.glGetQueryObjecti(query, GL33.GL_QUERY_RESULT_AVAILABLE) == 0) return false;
+        else if (GL33.glGetQueryObjecti(query, GL33.GL_QUERY_RESULT) > 0) seen = true;
+        else if (System.nanoTime() - since > 1_000_000_000L) seen = Ui.failed = true;
+        if (!seen) GL33.glBeginQuery(GL33.GL_SAMPLES_PASSED, query);
+        return !seen;
+    }
+
+    public static void unwatch() { GL33.glEndQuery(GL33.GL_SAMPLES_PASSED); }
 
     public static int kind(RenderPipeline pipeline) {
         Ui.hooked |= pipeline != null;

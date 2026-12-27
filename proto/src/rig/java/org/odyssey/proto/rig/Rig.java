@@ -65,9 +65,11 @@ public final class Rig implements ClientModInitializer {
                 show();
                 Game.reload(List.of("file/wynncraft.zip"), true);
                 settle("wynn");
+                call(() -> Game.show(null));
                 chatLine();
                 Thread.sleep(500);
                 Game.shot("wynn-chat.png");
+                show();
                 Game.reload(List.of("file/wynncraft.zip"), false);
                 settle("wynn-off");
             }
@@ -85,7 +87,7 @@ public final class Rig implements ClientModInitializer {
             case "plain" -> {
                 show();
                 chatLine();
-                Thread.sleep(800);
+                Thread.sleep(1500);
                 Game.shot("plain.png");
                 if (!Ui.failed) throw new IllegalStateException("not in plain mode");
                 Game.reload(List.of("file/" + System.getenv("START_PACK")), false);

@@ -25,7 +25,9 @@ abstract class GuiRendererMixin {
         int kind = Gpu.kind(odyssey$pipeline);
         if (kind >= 0) Gpu.bind(pass);
         if (kind >= 0) Timer.begin(pass, kind);
+        boolean watched = Gpu.watch(kind);
         draw.call(pass, base, first, indices, kind < 0 ? instances : Gpu.instances(kind));
+        if (watched) Gpu.unwatch();
         if (kind >= 0) Timer.end(pass);
     }
 }
