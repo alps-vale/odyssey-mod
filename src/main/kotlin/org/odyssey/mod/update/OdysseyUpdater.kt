@@ -240,6 +240,6 @@ internal class OdysseyUpdater(
     }
 
     private companion object {
-        const val PERSISTENT_FAILURES = 3
+        const val PERSISTENT_FAILURES = 5
     }
 }

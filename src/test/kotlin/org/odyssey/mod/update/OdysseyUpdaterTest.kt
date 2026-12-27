@@ -69,7 +69,7 @@ class OdysseyUpdaterTest {
 
     @Test fun `an update that keeps failing is explained once and still retried`() = session { s ->
         s.files.pendingRelease = release("0.3.4")
-        s.files.interruptions = 2
+        s.files.interruptions = 4
         s.updater.start()
         s.drain()
         s.poll()
