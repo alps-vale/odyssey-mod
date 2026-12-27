@@ -168,6 +168,16 @@ class OdysseyUpdaterTest {
         assertTrue(s.files.downloads.isEmpty())
     }
 
+    @Test fun `a helper that never starts is explained instead of failing silently`() = session { s ->
+        s.files.pendingRelease = release("0.3.4")
+        s.files.afterCommit = { throw IOException("Fixture launcher blocks new processes") }
+        s.updater.start()
+        s.drain()
+        repeat(6) { s.poll() }
+        assertEquals(UpdateNotice.Action.Releases, s.notices.single().action)
+        assertTrue(s.notices.single().warning)
+    }
+
     @Test fun `a pending update waits for approval when automatic updates are off`() = session(automatic = false) { s ->
         s.files.pendingRelease = release("0.3.4")
         s.updater.start()

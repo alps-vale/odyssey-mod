@@ -60,10 +60,9 @@ internal class OdysseyUpdater(
             return
         }
         if (reportMissing(pending, manual = false)) return
-        val failures = files.countInterruption()
-        stage(pending, background = true)
-        if (failures >= PERSISTENT_FAILURES && announced.add(offered))
+        if (files.countInterruption() >= PERSISTENT_FAILURES && announced.add(offered))
             notify(UpdateNotice("Odyssey can't install updates by itself here. Get v$offered from", UpdateNotice.Action.Releases, true))
+        stage(pending, background = true)
     }
 
     fun check() = submit(true) { checkRelease(true) }
