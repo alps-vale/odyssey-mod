@@ -29,6 +29,7 @@ internal object OdysseyNotifications {
         BridgeStatus.Idle,
         is BridgeStatus.Progress,
         -> null
+        BridgeStatus.GuildPaused -> notice("Chat paused. Odyssey will resume when your guild is confirmed.", NEUTRAL)
         is BridgeStatus.Retrying -> if (status.attempt == 1) {
             notice("Connection interrupted. Reconnecting…", WARNING)
         } else {
@@ -124,25 +125,11 @@ internal object OdysseyNotifications {
                 .withClickEvent(click).withHoverEvent(HoverEvent.ShowText(Component.literal(hover))),
         )
 
-    private fun terminal(status: BridgeStatus.Terminal): Component {
-        val (body, reconnect) = when (status.code) {
-            "token_invalid" -> "Your Odyssey session expired." to true
-            "identity_not_linked" ->
-                "Link your profile with /link in the Odyssey Discord server, then reconnect." to true
-            "not_in_odyssey" ->
-                "This profile is not currently in Alps or Vale. Join an Odyssey guild, then reconnect." to true
-            "identity_conflict" ->
-                "Your active Minecraft profile does not match the profile linked to Odyssey." to false
-            "protocol_invalid" ->
-                "This Odyssey mod version is incompatible with the backend. Update Odyssey before reconnecting." to false
-            "invalid_request" ->
-                "Odyssey rejected an invalid client request. Check the Minecraft log." to false
-            "client_error" ->
-                "Odyssey hit an unexpected client error. Check the Minecraft log, then reconnect." to true
-            else -> status.message to false
-        }
-        return notice(body, ERROR, reconnect = reconnect)
-    }
+    private fun terminal(status: BridgeStatus.Terminal): Component =
+        notice(
+            if (status.code == "presentation_too_large") status.message else "Update Odyssey to reconnect.",
+            ERROR,
+        )
 
     private fun connectedBody(
         status: BridgeStatus.Connected,
@@ -166,6 +153,7 @@ internal object OdysseyNotifications {
 
     private fun statusColor(status: BridgeStatus): Int = when (status) {
         BridgeStatus.Idle,
+        BridgeStatus.GuildPaused,
         is BridgeStatus.Progress,
         -> NEUTRAL
         is BridgeStatus.Connected -> FROST
@@ -178,17 +166,14 @@ internal object OdysseyNotifications {
         body: String,
         color: Int,
         usePill: Boolean = true,
-        reconnect: Boolean = false,
     ): Component = notice(
         Component.literal(body).withStyle(Style.EMPTY.withColor(color)),
         usePill,
-        reconnect,
     )
 
     private fun notice(
         body: Component,
         usePill: Boolean = true,
-        reconnect: Boolean = false,
     ): Component {
         val result = Component.empty()
             .append(RankPillFactory.systemSource())
@@ -199,10 +184,6 @@ internal object OdysseyNotifications {
             result.append(Component.literal("[Odyssey] ").withStyle(Style.EMPTY.withColor(BRAND_START)))
         }
         result.append(body)
-        if (reconnect) {
-            result.append(Component.literal(" "))
-            result.append(action("Reconnect", ClickEvent.RunCommand("/odyssey reconnect"), "Reconnect Odyssey"))
-        }
         return result
     }
 }

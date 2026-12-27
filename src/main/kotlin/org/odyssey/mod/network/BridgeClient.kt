@@ -33,6 +33,7 @@ internal enum class BridgeStage {
 
 internal sealed interface BridgeStatus {
     data object Idle : BridgeStatus
+    data object GuildPaused : BridgeStatus
     data class Progress(val stage: BridgeStage) : BridgeStatus
     data class Connected(
         val username: String,
@@ -45,6 +46,7 @@ internal sealed interface BridgeStatus {
 
     fun summary(): String = when (this) {
         Idle -> "idle"
+        GuildPaused -> "paused until your guild is confirmed"
         is Progress -> when (stage) {
             BridgeStage.AUTHENTICATING -> "authenticating"
             BridgeStage.CONNECTING -> "connecting"
@@ -135,28 +137,10 @@ private data class PresentationTransfer(
     val entries: LinkedHashMap<String, PresentationEntry> = LinkedHashMap(),
 )
 
-internal data class HandshakeFailure(
-    val code: String,
-    val message: String,
-    val clearSession: Boolean,
-)
-
-internal fun handshakeFailure(statusCode: Int): HandshakeFailure? = when (statusCode) {
-    401 -> HandshakeFailure(
-        "token_invalid",
-        "Odyssey session expired; run /odyssey reconnect",
-        clearSession = true,
-    )
-    403 -> HandshakeFailure(
-        "not_in_odyssey",
-        "Current profile is not in Alps or Vale",
-        clearSession = false,
-    )
-    426 -> HandshakeFailure(
-        "protocol_invalid",
-        "Backend protocol is incompatible",
-        clearSession = false,
-    )
+internal fun handshakeFailure(statusCode: Int): TransportException? = when (statusCode) {
+    401 -> TransportException("token_invalid", true, "Session expired")
+    403 -> TransportException("not_in_odyssey", true, "Waiting for guild membership")
+    426 -> TransportException("protocol_invalid", false, "Backend protocol is incompatible")
     else -> null
 }
 
@@ -176,11 +160,21 @@ internal class BridgeClient(
     config: OdysseyConfig,
     private val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : SocketEvents {
     @Volatile private var config: OdysseyConfig = config
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private val queuedObservations = AtomicInteger()
     private val pending = PendingObservations(100)
+    private val sent = mutableSetOf<String>()
+    private val chatTimes = ArrayDeque<Long>()
+    private val eventTimes = ArrayDeque<Long>()
+    private var drainScheduled = false
+    private var lastReceived = 0L
+    private var watchdog: Job? = null
+    private val guildChange = AtomicReference<Command.GuildChanged?>()
+    private var localGuild: Command.GuildChanged? = null
+    @Volatile private var waitingForGuild = false
     private val seenEvents = EventLru(1_024)
     private var socket: BridgeSocket? = null
     private var session: OdysseySession? = null
@@ -195,8 +189,8 @@ internal class BridgeClient(
     private var observationGuildUuid: String? = null
     private var stoppedByTerminalError = false
     private var waitingForLink = false
-    private var linkNoticePending = false
-    private var linkNoticeDelivery: Any? = null
+    private var noticePending = false
+    private var noticeDelivery: Any? = null
     private var reconnectAttempt = 0
     private var reconnectScheduled = false
     private var reconnectGeneration = 0L
@@ -248,7 +242,17 @@ internal class BridgeClient(
     fun status(): BridgeStatus = currentStatus
 
     /** Captures guild chat's server, queued-chat scope and game connection when its packet arrives. */
-    fun chatOrigin(address: String?): ChatOrigin = ChatOrigin(address, chatScope.get(), gameConnection.get())
+    fun chatOrigin(address: String?): ChatOrigin =
+        ChatOrigin(address.takeUnless { guildPaused() }, chatScope.get(), gameConnection.get())
+
+    private fun guildPaused() = waitingForGuild || guildChange.get() != null
+
+    fun guildChanged(joined: String?) {
+        val change = Command.GuildChanged(GUILD_PREFIXES[joined?.lowercase()])
+        guildChange.set(change)
+        onlineDisplayEpoch.incrementAndGet()
+        commands.trySend(change)
+    }
 
     /**
      * The game joined or left a server. Call from the client thread. Captures from the previous
@@ -261,7 +265,7 @@ internal class BridgeClient(
 
     /** Whether chat from [origin] could be sent, so its item images are worth rendering. */
     fun acceptsObservations(origin: ChatOrigin): Boolean =
-        fromWynncraft(origin) &&
+        fromWynncraft(origin) && !guildPaused() &&
             currentStatus !is BridgeStatus.Terminal && currentStatus !is BridgeStatus.WaitingForLink
 
     fun online(callback: (Result<GuildOnlineSnapshot>) -> Unit) {
@@ -325,6 +329,26 @@ internal class BridgeClient(
                         actorGameConnection = command.gameConnection
                         pending.withoutActorHints()
                     }
+                    is Command.GuildChanged -> {
+                        localGuild = command
+                        waitingForGuild = true
+                        disconnect("guild_changed", clearSession = false, clearPresentation = true)
+                        pending.clear()
+                        observationGuildUuid = null
+                        chatScope.incrementAndGet()
+                        if (guildChange.get() === command) connectIfEligible()
+                    }
+                    Command.Drain -> {
+                        drainScheduled = false
+                        drainPending()
+                    }
+                    is Command.CheckSilence -> if (command.socket === socket) {
+                        val remaining = SILENCE_TIMEOUT - (nowMillis() - lastReceived)
+                        if (remaining > 0) watch(command.socket, remaining) else {
+                            command.socket.abort()
+                            socketClosed(Command.Closed(command.socket, 1006, "silent"))
+                        }
+                    }
                     Command.Reconnect -> manualReconnect()
                     is Command.Online -> requestOnline(command)
                     is Command.OnlineCompleted -> {
@@ -332,13 +356,7 @@ internal class BridgeClient(
                             onlineJob = null
                             val error = command.result.exceptionOrNull()
                             when {
-                                error is TransportException && error.code == "token_invalid" -> {
-                                    session = null
-                                    disconnect("session_expired", clearSession = true)
-                                    game.showWarning(BridgeWarning("session_expired", "Your Odyssey session expired. Reconnecting."))
-                                    connectIfEligible()
-                                }
-                                error is TransportException && error.code in TERMINAL_CODES -> handleConnectionError(error)
+                                error is TransportException && error.code in CONNECTION_CODES -> handleConnectionError(error)
                                 else -> dispatchOnline(command.epoch, command.callback,
                                     command.result.fold(
                                         onSuccess = { Result.success(it) },
@@ -350,18 +368,22 @@ internal class BridgeClient(
                     is Command.ConnectionProgress -> connectionProgress(command)
                     is Command.ConnectionSucceeded -> connectionSucceeded(command)
                     is Command.ConnectionFailed -> connectionFailed(command)
-                    is Command.LinkNoticeCompleted -> if (command.delivery === linkNoticeDelivery) {
-                        linkNoticeDelivery = null
-                        if (command.displayed) linkNoticePending = false
+                    is Command.NoticeCompleted -> if (command.delivery === noticeDelivery) {
+                        noticeDelivery = null
+                        if (command.displayed) noticePending = false
                     }
                     is Command.Text -> text(command)
                     is Command.Binary -> protocolFailure(command.socket, "Binary frame received")
                     is Command.Ping -> if (command.socket === socket) {
-                        reconnectAttempt = 0
+                        lastReceived = nowMillis()
+                        if (!waitingForGuild) reconnectAttempt = 0
                         submitOutbound(command.socket) { command.socket.pong(command.bytes) }
                         command.socket.requestNext()
                     }
-                    is Command.Pong -> if (command.socket === socket) command.socket.requestNext()
+                    is Command.Pong -> if (command.socket === socket) {
+                        lastReceived = nowMillis()
+                        command.socket.requestNext()
+                    }
                     is Command.Closed -> socketClosed(command)
                     is Command.Failed -> socketFailed(command)
                     is Command.Retry -> if (
@@ -381,12 +403,7 @@ internal class BridgeClient(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
-                session = null
-                terminal(
-                    "client_error",
-                    "Unexpected Odyssey client failure while handling ${command.javaClass.simpleName}",
-                    cause = error,
-                )
+                connectionRejected("client_error", "Unexpected client failure", error)
             }
         }
     }
@@ -407,8 +424,11 @@ internal class BridgeClient(
             return
         }
         if (socket == null && !stoppedByTerminalError) connectIfEligible()
-        showPendingLinkNotice()
-        if (welcomed) send(ClientMessage.ObserverState(PROTOCOL_VERSION, playable))
+        showPendingNotice()
+        if (welcomed) {
+            send(ClientMessage.ObserverState(PROTOCOL_VERSION, playable))
+            drainPending()
+        }
     }
 
     private fun observation(command: Command.Observe) {
@@ -466,7 +486,44 @@ internal class BridgeClient(
             return
         }
         pending.add(outgoing)
-        if (welcomed) send(outgoing) else if (eligible() && !stoppedByTerminalError) connectIfEligible()
+        if (welcomed) drainPending() else connectIfEligible()
+    }
+
+    private fun drainPending() {
+        if (!welcomed || !playable || drainScheduled || guildPaused()) return
+        val messages = pending.values()
+        sent.retainAll(messages.mapTo(mutableSetOf()) { it.id })
+        for (message in messages) {
+            if (message.id in sent) continue
+            if (guildPaused()) return
+            val times = if (message is ClientMessage.GuildObservation) chatTimes else eventTimes
+            val now = nowMillis()
+            while (times.isNotEmpty() && now - times.first() >= 60_100L) times.removeFirst()
+            val wait = when {
+                times.size >= 60 -> 60_100L - (now - times.first())
+                times.size >= 10 -> 1_100L - (now - times[times.size - 10])
+                else -> 0L
+            }
+            if (wait > 0) {
+                drainScheduled = true
+                scope.launch {
+                    delay(wait)
+                    commands.send(Command.Drain)
+                }
+                return
+            }
+            times.addLast(now)
+            sent.add(message.id)
+            send(message)
+        }
+    }
+
+    private fun watch(current: BridgeSocket, timeout: Long = SILENCE_TIMEOUT) {
+        watchdog?.cancel()
+        watchdog = scope.launch {
+            delay(timeout)
+            commands.send(Command.CheckSilence(current))
+        }
     }
 
     private fun requestOnline(command: Command.Online) {
@@ -510,6 +567,10 @@ internal class BridgeClient(
 
     private fun connectIfEligible() {
         if (!eligible() || socket != null || connectionJob != null || stoppedByTerminalError || reconnectScheduled) return
+        if (waitingForGuild) {
+            if (!waitingForLink && currentStatus != BridgeStatus.GuildPaused) setStatus(BridgeStatus.GuildPaused)
+            if (localGuild != null && localGuild?.prefix == null) return
+        }
         val generation = ++connectionGeneration
         val knownLauncherUuid = launcherUuid
         val knownSession = session
@@ -569,7 +630,7 @@ internal class BridgeClient(
         if (command.generation != connectionGeneration || connectionJob == null) return
         if (waitingForLink && command.stage == BridgeStage.AUTHENTICATING) return
         if (command.stage == BridgeStage.CONNECTING) waitingForLink = false
-        setStatus(BridgeStatus.Progress(command.stage))
+        if (!waitingForGuild) setStatus(BridgeStatus.Progress(command.stage))
     }
 
     private suspend fun connectionSucceeded(command: Command.ConnectionSucceeded) {
@@ -595,6 +656,8 @@ internal class BridgeClient(
         val termination = pendingSocketTerminations.remove(command.socket)
         pendingSocketTerminations.clear()
         socket = command.socket
+        lastReceived = nowMillis()
+        watch(command.socket)
         when (termination) {
             is Command.Closed -> socketClosed(termination)
             is Command.Failed -> socketFailed(termination)
@@ -608,8 +671,7 @@ internal class BridgeClient(
         pendingSocketTerminations.clear()
         val identity = command.identity
         if (identity == null) {
-            session = null
-            terminal("client_error", "Unexpected Odyssey client failure while starting connection", cause = command.error)
+            connectionRejected("client_error", "Launcher unavailable", command.error)
             return
         }
         adoptLauncherIdentity(identity)
@@ -624,6 +686,7 @@ internal class BridgeClient(
 
     private fun text(command: Command.Text) {
         if (command.socket !== socket) return
+        lastReceived = nowMillis()
         fragments.append(command.fragment)
         if (fragments.toString().toByteArray(Charsets.UTF_8).size > MAX_FRAME_BYTES) {
             fragments.clear()
@@ -640,14 +703,20 @@ internal class BridgeClient(
                 }
             handleServerMessage(message)
         }
-        command.socket.requestNext()
+        if (command.socket === socket) command.socket.requestNext()
     }
 
     private fun handleServerMessage(message: ServerMessage) {
         when (message) {
             is ServerMessage.Welcome -> {
                 if (launcherUuid?.equals(message.identity.uuid, ignoreCase = true) != true) {
-                    terminal("identity_conflict", "Backend welcomed a different profile")
+                    connectionRejected("identity_conflict", "Backend welcomed a different profile")
+                    return
+                }
+                if (message.guild.prefix !in GUILD_PREFIXES.values ||
+                    (localGuild != null && localGuild?.prefix != message.guild.prefix)
+                ) {
+                    guildRefused()
                     return
                 }
                 welcomed = false
@@ -676,7 +745,7 @@ internal class BridgeClient(
                     "[Odyssey Mod] Synchronizing presentation revision={}",
                     message.presentationRevision,
                 )
-                setStatus(BridgeStatus.Progress(BridgeStage.SYNCHRONIZING_PRESENTATION))
+                if (!waitingForGuild) setStatus(BridgeStatus.Progress(BridgeStage.SYNCHRONIZING_PRESENTATION))
             }
             is ServerMessage.PresentationSnapshot -> receivePresentationSnapshot(message)
             is ServerMessage.ObservationResult -> {
@@ -690,7 +759,13 @@ internal class BridgeClient(
                 }
             }
             is ServerMessage.Chat -> if (seenEvents.add(message.eventId) && config.bridgeVisible) {
-                game.execute { if (config.bridgeVisible) game.renderChat(message) }
+                val origin = chatScope.get()
+                val connection = gameConnection.get()
+                game.execute {
+                    if (config.bridgeVisible && !guildPaused() && chatScope.get() == origin && gameConnection.get() == connection) {
+                        game.renderChat(message)
+                    }
+                }
             }
             is ServerMessage.PresentationUpsert -> updatePresentation(message.revision) { entries ->
                 entries[message.presentation.minecraftUuid] = message.presentation
@@ -699,8 +774,8 @@ internal class BridgeClient(
                 entries.remove(message.minecraftUuid)
             }
             is ServerMessage.Error -> {
-                if (!message.retryable || message.code in TERMINAL_CODES) {
-                    terminal(message.code, message.message)
+                if (!message.retryable || message.code in CONNECTION_CODES) {
+                    connectionRejected(message.code, message.message)
                 } else {
                     OdysseyDiagnostics.logger.warn(
                         "[Odyssey Mod] Retryable server error code={} message={}",
@@ -744,6 +819,9 @@ internal class BridgeClient(
     }
 
     private fun completePresentation(transfer: PresentationTransfer) {
+        if (!guildChange.compareAndSet(localGuild, null)) return
+        localGuild = null
+        waitingForGuild = false
         PresentationRepository.replace(PresentationSnapshot(transfer.revision, transfer.entries.toMap()))
         presentationTransfer = null
         welcomed = true
@@ -758,7 +836,8 @@ internal class BridgeClient(
             transfer.guildPrefix,
         )
         send(ClientMessage.ObserverState(PROTOCOL_VERSION, playable))
-        pending.values().forEach(::send)
+        sent.clear()
+        drainPending()
     }
 
     private fun updatePresentation(
@@ -824,25 +903,14 @@ internal class BridgeClient(
             }
             return
         }
-        cancelOnline()
+        cancelSocketJobs()
         socket = null
         welcomed = false
         fragments.clear()
         presentationTransfer = null
         when (command.statusCode) {
-            4401 -> {
-                session = null
-                terminal("token_invalid", "Odyssey session expired; run /odyssey reconnect")
-            }
-            4403 -> terminal("not_in_odyssey", "Current profile is not in Alps or Vale")
-            4429 -> {
-                pending.clear()
-                scheduleReconnect(
-                    "connection closed (4429)",
-                    socketStatus = 4429,
-                    socketReason = command.reason,
-                )
-            }
+            4401 -> connectionRejected("token_invalid", "Session expired")
+            4403 -> guildRefused()
             4406 -> terminal("protocol_invalid", "Backend protocol is incompatible")
             else -> scheduleReconnect(
                 "connection closed (${command.statusCode})",
@@ -860,7 +928,7 @@ internal class BridgeClient(
             return
         }
         submitOutbound(command.socket) { command.socket.close(1011, "transport_failed") }
-        cancelOnline()
+        cancelSocketJobs()
         socket = null
         welcomed = false
         fragments.clear()
@@ -868,12 +936,19 @@ internal class BridgeClient(
         handleConnectionError(command.error)
     }
 
-    private suspend fun handleConnectionError(error: Throwable) {
-        val causes = generateSequence(error) { it.cause }.toList()
-        val handshake = causes.filterIsInstance<WebSocketHandshakeException>().firstOrNull()
-        when {
-            error is TransportException && error.code == "identity_not_linked" -> {
-                if (socket != null) disconnect("identity_not_linked", clearSession = true, clearPresentation = true)
+    private fun handleConnectionError(error: Throwable) {
+        val handshake = generateSequence(error) { it.cause }.filterIsInstance<WebSocketHandshakeException>().firstOrNull()
+        val failure = handshake?.let { handshakeFailure(it.response.statusCode()) } ?: error as? TransportException
+        if (failure == null) scheduleReconnect("network error", cause = error)
+        else connectionRejected(failure.code, failure.message ?: failure.code, error)
+    }
+
+    private fun connectionRejected(code: String, message: String, cause: Throwable? = null) {
+        when (code) {
+            "protocol_invalid", "session_proof_required" -> terminal(code, message, cause = cause)
+            "not_in_odyssey" -> guildRefused()
+            "identity_not_linked" -> {
+                if (socket != null) disconnect(code, clearSession = true, clearPresentation = true)
                 session = null
                 pending.clear()
                 clearPresentation()
@@ -881,28 +956,40 @@ internal class BridgeClient(
                 waitingForLink = true
                 scheduleReconnect("waiting for profile link")
             }
-            error is TransportException && (!error.retryable || error.code in TERMINAL_CODES) -> {
-                session = null
-                terminal(error.code, error.message ?: error.code, cause = error)
-            }
-            handshake != null -> {
-                val failure = handshakeFailure(handshake.response.statusCode())
-                if (failure == null) {
-                    scheduleReconnect("WebSocket handshake failed", cause = error)
-                } else {
-                    if (failure.clearSession) session = null
-                    terminal(failure.code, failure.message, cause = error)
+            else -> {
+                if (code == "identity_conflict" || code == "client_error") {
+                    session = null
+                    pending.clear()
+                    chatScope.incrementAndGet()
+                    clearPresentation()
                 }
+                if (code == "token_invalid") session = null
+                if (socket != null) abortConnection()
+                scheduleReconnect(message, cause = cause)
             }
-            error is TransportException -> scheduleReconnect(
-                "${error.code}: ${error.message ?: "Odyssey request failed"}",
-                cause = error,
-            )
-            else -> scheduleReconnect("network error", cause = error)
         }
     }
 
-    private suspend fun scheduleReconnect(
+    private fun abortConnection() {
+        cancelSocketJobs()
+        socket?.abort()
+        socket = null
+        welcomed = false
+        fragments.clear()
+        presentationTransfer = null
+    }
+
+    private fun guildRefused() {
+        waitingForGuild = true
+        waitingForLink = false
+        abortConnection()
+        if (observationGuildUuid == null) pending.clear()
+        clearPresentation()
+        chatScope.incrementAndGet()
+        scheduleReconnect("waiting for guild")
+    }
+
+    private fun scheduleReconnect(
         reason: String,
         cause: Throwable? = null,
         socketStatus: Int? = null,
@@ -912,8 +999,12 @@ internal class BridgeClient(
         val awaitingLink = waitingForLink
         reconnectScheduled = true
         val attempt = reconnectAttempt + 1
-        val delayMillis = reconnectPolicy.delayMillis(reconnectAttempt)
-            .let { if (awaitingLink) maxOf(30_000L, it) else it }
+        val delayMillis = when {
+            waitingForGuild && !awaitingLink -> 30_000L shl min(reconnectAttempt, 4)
+            awaitingLink -> maxOf(30_000L, reconnectPolicy.delayMillis(reconnectAttempt))
+            socketStatus == 4429 -> maxOf(1_100L, reconnectPolicy.delayMillis(reconnectAttempt))
+            else -> reconnectPolicy.delayMillis(reconnectAttempt)
+        }
         reconnectAttempt = attempt
         when {
             awaitingLink -> OdysseyDiagnostics.logger.debug(
@@ -943,10 +1034,11 @@ internal class BridgeClient(
                 reason,
             )
         }
-        setStatus(
-            if (awaitingLink) BridgeStatus.WaitingForLink(attempt, delayMillis)
-            else BridgeStatus.Retrying(reason, attempt, delayMillis),
-        )
+        when {
+            awaitingLink -> setStatus(BridgeStatus.WaitingForLink(attempt, delayMillis))
+            waitingForGuild -> if (currentStatus != BridgeStatus.GuildPaused) setStatus(BridgeStatus.GuildPaused)
+            else -> setStatus(BridgeStatus.Retrying(reason, attempt, delayMillis))
+        }
         val generation = ++reconnectGeneration
         reconnectJob = scope.launch {
             delay(delayMillis)
@@ -998,14 +1090,14 @@ internal class BridgeClient(
         cancelScheduledReconnect()
         reconnectAttempt = 0
         waitingForLink = false
-        linkNoticePending = false
-        linkNoticeDelivery = null
         if (reason in NORMAL_DISCONNECT_REASONS) {
             OdysseyDiagnostics.logger.debug("[Odyssey Mod] Bridge disconnected reason={}", reason)
         }
-        if (welcomed) send(ClientMessage.ObserverState(PROTOCOL_VERSION, false))
-        socket?.let { current ->
-            submitOutbound(current) { current.close(1000, reason) }
+        if (reason == "guild_changed") {
+            socket?.abort()
+        } else {
+            if (welcomed) send(ClientMessage.ObserverState(PROTOCOL_VERSION, false))
+            socket?.let { current -> submitOutbound(current) { current.close(1000, reason) } }
         }
         socket = null
         welcomed = false
@@ -1019,6 +1111,9 @@ internal class BridgeClient(
         session = null
         launcherUuid = null
         observationGuildUuid = null
+        guildChange.compareAndSet(localGuild, null)
+        localGuild = null
+        waitingForGuild = false
         pending.clear()
         chatScope.incrementAndGet()
         seenEvents.clear()
@@ -1052,15 +1147,16 @@ internal class BridgeClient(
     }
 
     private fun cancelConnectionAttempt() {
-        cancelOnline()
+        cancelSocketJobs()
         connectionGeneration++
         connectionJob?.cancel()
         pendingSocketTerminations.clear()
         connectionJob = null
     }
 
-    private fun cancelOnline() {
+    private fun cancelSocketJobs() {
         onlineDisplayEpoch.incrementAndGet()
+        watchdog?.cancel()
         onlineJob?.cancel()
         onlineJob = null
     }
@@ -1077,27 +1173,31 @@ internal class BridgeClient(
     private fun fromWynncraft(origin: ChatOrigin): Boolean = config.autoConnect && isWynncraftAddress(origin.address)
 
     private fun isCurrent(origin: ChatOrigin): Boolean =
-        fromWynncraft(origin) && origin.scope == chatScope.get() && origin.gameConnection == actorGameConnection
+        fromWynncraft(origin) && !guildPaused() && origin.scope == chatScope.get() && origin.gameConnection == actorGameConnection
 
     private fun setStatus(value: BridgeStatus) {
         currentStatus = value
-        if (value is BridgeStatus.WaitingForLink) {
-            if (value.attempt == 1) linkNoticePending = true
-            showPendingLinkNotice()
+        if (value is BridgeStatus.WaitingForLink || value == BridgeStatus.GuildPaused) {
+            if (value !is BridgeStatus.WaitingForLink || value.attempt == 1) noticePending = true
+            showPendingNotice()
         } else {
-            linkNoticePending = false
-            linkNoticeDelivery = null
+            noticePending = false
+            noticeDelivery = null
             game.updateStatus(value)
         }
     }
 
-    private fun showPendingLinkNotice() {
-        if (!playable || !linkNoticePending || linkNoticeDelivery != null) return
-        val status = currentStatus as? BridgeStatus.WaitingForLink ?: return
+    private fun showPendingNotice() {
+        if (!playable || !noticePending || noticeDelivery != null) return
+        val status = when (val current = currentStatus) {
+            is BridgeStatus.WaitingForLink -> current.copy(attempt = 1)
+            BridgeStatus.GuildPaused -> current
+            else -> return
+        }
         val delivery = Any()
-        linkNoticeDelivery = delivery
-        game.updateStatus(status.copy(attempt = 1)) { displayed ->
-            commands.trySend(Command.LinkNoticeCompleted(delivery, displayed))
+        noticeDelivery = delivery
+        game.updateStatus(status) { displayed ->
+            commands.trySend(Command.NoticeCompleted(delivery, displayed))
         }
     }
 
@@ -1112,6 +1212,9 @@ internal class BridgeClient(
         ) : Command
         data class ObserveEvent(val origin: ChatOrigin, val event: GuildEvent, val actorUsername: String?) : Command
         data class GameConnectionChanged(val gameConnection: Long) : Command
+        class GuildChanged(val prefix: String?) : Command
+        data object Drain : Command
+        data class CheckSilence(val socket: BridgeSocket) : Command
         data object Reconnect : Command
         data class Online(val epoch: Long, val callback: (Result<GuildOnlineSnapshot>) -> Unit) : Command
         data class OnlineCompleted(
@@ -1122,7 +1225,7 @@ internal class BridgeClient(
             val result: Result<GuildOnlineSnapshot>,
         ) : Command
         data class ConnectionProgress(val generation: Long, val stage: BridgeStage) : Command
-        data class LinkNoticeCompleted(val delivery: Any, val displayed: Boolean) : Command
+        data class NoticeCompleted(val delivery: Any, val displayed: Boolean) : Command
         data class ConnectionSucceeded(
             val generation: Long,
             val identity: LauncherIdentity,
@@ -1147,6 +1250,8 @@ internal class BridgeClient(
 
     companion object {
         const val WYNNCRAFT_ADDRESS = "play.wynncraft.com"
+        private val GUILD_PREFIXES = mapOf("northbound" to "Alps", "hearthbound" to "Vale")
+        private const val SILENCE_TIMEOUT = 60_000L
         private const val GUILD_EVENTS_CAPABILITY = "guild_events"
         private const val GUILD_MANAGEMENT_EVENTS_CAPABILITY = "guild_management_events"
         private const val GUILD_EVENT_ACTORS_CAPABILITY = "guild_event_actors"
@@ -1176,12 +1281,13 @@ internal class BridgeClient(
             "manual_reconnect",
             "client_stopping",
         )
-        private val TERMINAL_CODES = setOf(
+        private val CONNECTION_CODES = setOf(
             "identity_conflict",
             "identity_not_linked",
             "not_in_odyssey",
             "token_invalid",
             "protocol_invalid",
+            "session_proof_required",
             "invalid_request",
         )
     }
@@ -1205,6 +1311,7 @@ internal class PendingObservations(private val capacity: Int, private val imageB
     }
 
     fun acknowledge(result: ServerMessage.ObservationResult) {
+        if (result.reason == "rate_limited" || result.reason == "event_rate_limited") return
         if (result.status != ObservationStatus.PENDING) entries.remove(result.id)
     }
 

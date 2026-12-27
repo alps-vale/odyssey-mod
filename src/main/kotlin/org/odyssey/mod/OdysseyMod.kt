@@ -85,6 +85,7 @@ object OdysseyMod : ClientModInitializer {
         }
         ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
             OdysseyDiagnostics.callback("client disconnect") {
+                ItemSharing.flush()
                 resetVisualState()
                 guildEventActors.clear()
                 bridge.gameConnectionChanged()
@@ -183,17 +184,32 @@ object OdysseyMod : ClientModInitializer {
         val origin = bridge.chatOrigin(Minecraft.getInstance().currentServer?.ip)
         if (!bridge.acceptsObservations(origin)) return
         guildEventActors.learn(origin, visibleName, authorUsername)
-        val connection = Minecraft.getInstance().connection
         ItemSharing.capture(body, content) { shares ->
-            if (Minecraft.getInstance().connection === connection) bridge.observe(origin, authorUsername, content, shares)
+            bridge.observe(origin, authorUsername, content, shares)
         }
+    }
+
+    internal fun guildChanged(joined: String?) {
+        if (!::bridge.isInitialized || !BridgeClient.isWynncraftAddress(Minecraft.getInstance().currentServer?.ip)) return
+        bridge.guildChanged(joined)
+        guildEventActors.clear()
+        resetVisualState()
     }
 
     internal fun observeGuildEvent(event: GuildEvent, packet: Component) {
         if (!::bridge.isInitialized) return
-        val origin = bridge.chatOrigin(Minecraft.getInstance().currentServer?.ip)
+        val minecraft = Minecraft.getInstance()
+        val address = minecraft.currentServer?.ip
+        if (!BridgeClient.isWynncraftAddress(address)) return
+        val origin = bridge.chatOrigin(address)
+        val actor = guildEventActors.actorFor(origin, packet, event)
+        if (guildEventActors.isDeparture(origin, packet, event, actor, minecraft.user.name)) {
+            guildChanged(null)
+            return
+        }
         if (!bridge.acceptsObservations(origin)) return
-        bridge.observeEvent(origin, event, guildEventActors.actorFor(origin, packet, event))
+        ItemSharing.flush()
+        bridge.observeEvent(origin, event, actor)
     }
 
     private fun tick(minecraft: Minecraft) {

@@ -8,6 +8,7 @@ import net.minecraft.network.chat.ComponentSerialization
 import net.minecraft.network.chat.HoverEvent
 import net.minecraft.network.chat.MutableComponent
 import net.minecraft.server.Bootstrap
+import org.odyssey.mod.network.ChatOrigin
 import org.odyssey.mod.network.GuildEvent
 import org.odyssey.mod.network.GuildRank
 import org.odyssey.mod.network.GuildResource
@@ -29,6 +30,53 @@ import kotlin.test.assertNull
  *   capture and wrapped packets in Sequoia-mod `GuildBankTrackerTest`.
  */
 class GuildEventParserTest {
+    @Test
+    fun `a local departure follows the kick target or the verified leaver including nicknames`() {
+        val origin = ChatOrigin("play.wynncraft.com", 0, 1)
+        val actors = GuildEventActors()
+        actors.learn(origin, "River Stone", "Alice")
+        val kick = GuildEvent.MemberKicked("Bob", "River Stone")
+        val plain = Component.literal("Bob has kicked River Stone from the guild")
+        assertEquals(true, actors.isDeparture(origin, plain, kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, plain, kick, "Bob", "Bob"))
+        assertEquals(true, actors.isDeparture(origin, plain, GuildEvent.MemberLeft("River Stone"), "Alice", "alice"))
+        assertEquals(false, actors.isDeparture(origin, plain, GuildEvent.MemberJoined("Alice"), "Alice", "Alice"))
+        assertEquals(false, actors.isDeparture(origin.copy(scope = 1), plain, kick, "Bob", "Alice"))
+    }
+
+    @Test
+    fun `a kick names its target's real account even when the nickname was never seen in chat`() {
+        val origin = ChatOrigin("play.wynncraft.com", 0, 1)
+        val actors = GuildEventActors()
+        val kick = GuildEvent.MemberKicked("Bob", "River Stone")
+        fun packet(realName: String) = Component.literal("Bob has kicked ")
+            .append(Component.literal("River Stone").withStyle { it.withHoverEvent(HoverEvent.ShowText(Component.literal(realName))) })
+            .append(" from the guild")
+        assertEquals(true, actors.isDeparture(origin, packet("River Stone's real name is Alice"), kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, packet("River Stone's real name is Carol"), kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, packet("Alice"), kick, "Bob", "Alice"))
+        assertEquals(false, actors.isDeparture(origin, packet("Bob's real name is Alice"), kick, "Bob", "Alice"))
+        val borrowed = Component.literal("Bob has kicked ")
+            .append(Component.literal("Alice").withStyle { it.withHoverEvent(HoverEvent.ShowText(Component.literal("Alice's real name is Carol"))) })
+        assertEquals(false, actors.isDeparture(origin, borrowed, GuildEvent.MemberKicked("Bob", "Alice"), "Bob", "Alice"))
+        assertEquals(true, actors.isDeparture(origin, borrowed, GuildEvent.MemberKicked("Bob", "Alice"), "Bob", "Carol"))
+        assertEquals(true, actors.isDeparture(origin, Component.literal("Bob has kicked Alice"), GuildEvent.MemberKicked("Bob", "Alice"), "Bob", "Alice"))
+    }
+
+    @Test
+    fun `personal membership notices are separate from guild events and player text`() {
+        fun notice(action: String) = Component.literal("You have $action ").withColor(DARK_AQUA)
+            .append(Component.literal("River Lodge").withColor(GUILD_AQUA)).append("!")
+        assertEquals(GuildChange(null), GuildEventParser.personalChange(notice("left")))
+        assertEquals(GuildChange("River Lodge"), GuildEventParser.personalChange(notice("joined")))
+        assertNull(GuildEventParser.parse(notice("joined")))
+        assertNull(GuildEventParser.personalChange(notice("left").withColor(YELLOW)))
+        assertNull(GuildEventParser.personalChange(notice("joined").append(" more")))
+        assertNull(GuildEventParser.personalChange(system("Alice has left the guild")))
+        assertNull(GuildEventParser.personalChange(system("Alice: You have joined River Lodge!")))
+        assertNull(GuildEventParser.personalChange(Component.literal("Alice: ").withColor(DARK_AQUA).append(notice("left"))))
+    }
+
     @Test
     fun `actor evidence comes only from the acting player's own span`() {
         fun named(text: String, hover: String? = null, insertion: String? = null): MutableComponent =

@@ -44,13 +44,18 @@ abstract class ClientPacketListenerMixin {
     private fun `odyssey$observeGuildChat`(
         packet: ClientboundSystemChatPacket,
         callback: CallbackInfo,
-    ) = OdysseyDiagnostics.callback("guild chat observation") {
+    ): Unit = OdysseyDiagnostics.callback("guild chat observation") {
         if (packet.overlay()) return@callback
         val parsed = GuildChatParser.parse(packet.content())
         if (parsed != null) {
             OdysseyMod.observeGuildMessage(parsed.authorUsername, parsed.visibleName, parsed.content, packet.content().siblings.drop(5))
-        } else {
-            GuildEventParser.parse(packet.content())?.let { event -> OdysseyMod.observeGuildEvent(event, packet.content()) }
+            return@callback
         }
+        val change = GuildEventParser.personalChange(packet.content())
+        if (change != null) {
+            OdysseyMod.guildChanged(change.joined)
+            return@callback
+        }
+        GuildEventParser.parse(packet.content())?.let { event -> OdysseyMod.observeGuildEvent(event, packet.content()) }
     }
 }

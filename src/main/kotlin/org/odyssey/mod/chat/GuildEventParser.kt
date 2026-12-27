@@ -24,6 +24,8 @@ internal sealed interface ActorEvidence {
     data class Named(val username: String) : ActorEvidence
 }
 
+internal data class GuildChange(val joined: String?)
+
 /**
  * Recognizes Wynncraft guild-channel system messages. Only the server can start a guild-channel
  * message with its prefix; player chat always follows it with a rank and speaker, so the whole
@@ -40,6 +42,7 @@ internal object GuildEventParser {
     private val RANK = GuildRank.entries.joinToString("|", "(", ")") { it.label }
 
     private val joined = Regex("$NAME has joined the guild, say hello!")
+    private val personal = Regex("You have (joined|left) ([A-Za-z ]+)!")
     private val left = Regex("$NAME has left the guild")
     private val kicked = Regex("$NAME has kicked $NAME from the guild")
     private val invited = Regex("$NAME has invited $NAME to the guild")
@@ -56,6 +59,13 @@ internal object GuildEventParser {
     private val territoryChanged = Regex("$NAME changed ([1-9][0-9]{0,3}) (upgrades|bonuses) on (.+)")
     private val territoryBonusSet = Regex("$NAME set (.+) bonus to level (0|[1-9][0-9]{0,2}) on (.+)")
     private val territoryLoadout = Regex("$NAME applied the loadout (.+) on (.+)")
+
+    fun personalChange(component: Component): GuildChange? {
+        if (leadingColor(component) != 0x00AAAA || !isLiteralTree(component)) return null
+        val (action, name) = personal.matchEntire(component.string)?.destructured ?: return null
+        if (!isWynncraftGuildName(name)) return null
+        return GuildChange(name.takeIf { action == "joined" })
+    }
 
     fun parse(component: Component): GuildEvent? {
         if (!isLiteralTree(component) || leadingColor(component) != GUILD_COLOR) return null
@@ -82,14 +92,21 @@ internal object GuildEventParser {
             ?: return ActorEvidence.Absent
         val span = spanAt(component, start)?.takeIf { literal(it) == actor && it.siblings.isEmpty() }
             ?: return ActorEvidence.Absent
-        val shown = (span.style.hoverEvent as? HoverEvent.ShowText)?.value?.string?.let { hover ->
-            hover.removePrefix("$actor's real name is ").takeIf { it != hover && isMinecraftUsername(it) }
-        }
+        val shown = hoveredName(span, actor)
         val inserted = span.style.insertion?.takeIf(::isMinecraftUsername)
         if (shown != null && inserted != null && !shown.equals(inserted, ignoreCase = true)) return ActorEvidence.Conflicting
         val username = if (event.actorMayBeGuild) shown else shown ?: inserted
         return username?.let(ActorEvidence::Named) ?: ActorEvidence.Absent
     }
+
+    fun realName(component: Component, nickname: String): String? =
+        hoveredName(component, nickname)?.takeIf { literal(component) == nickname }
+            ?: component.siblings.firstNotNullOfOrNull { realName(it, nickname) }
+
+    private fun hoveredName(component: Component, nickname: String): String? =
+        (component.style.hoverEvent as? HoverEvent.ShowText)?.value?.string?.let { hover ->
+            hover.removePrefix("$nickname's real name is ").takeIf { it != hover && isMinecraftUsername(it) }
+        }
 
     // The literal whose text begins exactly at `start` in the component's string, if one does.
     private fun spanAt(component: Component, start: Int): Component? {

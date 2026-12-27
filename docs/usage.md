@@ -15,6 +15,8 @@ Use a Java build with the CVE-2026-114938 fix: OpenJDK 21.0.13.1 or a later Java
 
 Odyssey connects on its own after that, and you just send messages through normal guild chat. If you link while already playing, Odyssey notices and connects without a relog.
 
+If you leave, switch guilds or get kicked, Odyssey clears queued messages and pauses the bridge. It skips chat and guild events while paused. When you join Alps or Vale, Odyssey checks your membership automatically. This can take a few minutes.
+
 ## Commands
 
 In Minecraft:
