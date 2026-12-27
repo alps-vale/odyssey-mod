@@ -26,6 +26,10 @@ public final class Timer {
         pass.writeTimestamp(pool, slot * 2);
     }
 
+    public static void close() {
+        if (pool != null) pool.close();
+    }
+
     public static void end(RenderPass pass) {
         if (Probe.on && pool != null) pass.writeTimestamp(pool, next++ % SLOTS * 2 + 1);
     }

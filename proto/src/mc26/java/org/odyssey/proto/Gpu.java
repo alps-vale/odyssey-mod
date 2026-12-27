@@ -23,6 +23,7 @@ import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.resources.Identifier;
 import org.odyssey.proto.rig.Probe;
+import org.odyssey.proto.rig.Timer;
 
 public final class Gpu {
     public static final GuiPipeline[] LAYERS = {layer(0), layer(1), layer(2), layer(3)};
@@ -73,6 +74,13 @@ public final class Gpu {
     public static int quads(ByteBuffer data) {
         if (quads == null) quads = buffer("Odyssey UI quads", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER, Quads.MAX * Quads.BYTES);
         return write(new GpuBufferSlice(quads.buffer(), 0, data.remaining()), data);
+    }
+
+    public static void close() {
+        if (frame != null) frame.buffer().close();
+        if (quads != null) quads.buffer().close();
+        frame = quads = null;
+        Timer.close();
     }
 
     private static GpuBufferSlice buffer(String label, int usage, long size) {

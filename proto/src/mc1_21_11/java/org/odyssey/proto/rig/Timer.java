@@ -20,6 +20,10 @@ public final class Timer {
         GL33.glQueryCounter(QUERIES[slot * 2], GL33.GL_TIMESTAMP);
     }
 
+    public static void close() {
+        if (QUERIES[0] != 0) GL33.glDeleteQueries(QUERIES);
+    }
+
     public static void end(RenderPass pass) {
         if (Probe.on && QUERIES[0] != 0) GL33.glQueryCounter(QUERIES[next++ % SLOTS * 2 + 1], GL33.GL_TIMESTAMP);
     }

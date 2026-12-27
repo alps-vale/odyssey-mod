@@ -46,7 +46,7 @@ guiScale:3
 enableVsync:false
 maxFps:250
 renderDistance:6
-resourcePacks:["vanilla","fabric"]
+resourcePacks:["vanilla","fabric"${START_PACK:+,"file/$START_PACK"}]
 E2
 
 runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}

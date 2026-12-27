@@ -4,11 +4,13 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
+import org.odyssey.proto.Gpu;
 import org.odyssey.proto.MotionFont;
 import org.odyssey.proto.PanelScreen;
 import org.odyssey.proto.Ui;
@@ -23,6 +25,7 @@ public final class Rig implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> Gpu.close());
         String script = System.getProperty("proto.rig", "");
         Thread.ofPlatform().daemon().name("rig").start(() -> {
             try {
@@ -77,6 +80,16 @@ public final class Rig implements ClientModInitializer {
                 if (!Ui.failed) throw new IllegalStateException("the broken shader was accepted");
                 Game.reload(List.of(pack), false);
                 settle("repaired-" + step.substring(6));
+                if (Ui.failed) throw new IllegalStateException("did not recover");
+            }
+            case "plain" -> {
+                show();
+                chatLine();
+                Thread.sleep(800);
+                Game.shot("plain.png");
+                if (!Ui.failed) throw new IllegalStateException("not in plain mode");
+                Game.reload(List.of("file/" + System.getenv("START_PACK")), false);
+                settle("plain-repaired");
                 if (Ui.failed) throw new IllegalStateException("did not recover");
             }
             case "shot" -> {
