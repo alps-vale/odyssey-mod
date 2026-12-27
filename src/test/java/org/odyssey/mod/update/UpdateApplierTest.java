@@ -348,7 +348,17 @@ class UpdateApplierTest {
                     transport, jar -> {}, () -> true));
             assertStillWaiting(first, waiting);
 
-            assertTrue(UpdateStager.replace(target, first, local, manifest, signature, transport, jar -> {}, () -> true));
+            byte[] installed = Files.readAllBytes(target);
+            Path blocked = Files.createDirectory(directory.resolve("update.manifest.tmp"));
+            assertThrows(IOException.class, () -> UpdateStager.replace(target, first, local, manifest, signature,
+                    transport, jar -> {}, () -> true));
+            Files.delete(blocked);
+            assertArrayEquals(installed, Files.readAllBytes(target));
+            assertEquals(UpdateApplier.PendingState.NONE, UpdateApplier.reconcile(target, key.getPublic()));
+
+            assertTrue(UpdateStager.stage(target, local, manifest, signature, transport, jar -> {}, () -> true));
+            String retried = UpdateApplier.load(directory.resolve("pending.properties")).getProperty("transactionId");
+            assertTrue(UpdateStager.replace(target, retried, local, manifest, signature, transport, jar -> {}, () -> true));
             String second = UpdateApplier.load(directory.resolve("pending.properties")).getProperty("transactionId");
             assertNotEquals(first, second);
             assertThrows(IOException.class, () -> UpdateApplier.apply(target, key.getPublic(), first));

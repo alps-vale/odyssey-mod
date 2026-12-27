@@ -51,6 +51,7 @@ public final class UpdateStager {
                 Path journal = directory.resolve("pending.properties");
                 if (!commitAllowed.getAsBoolean() || !Files.exists(journal)
                         || !waiting.equals(UpdateApplier.load(journal).getProperty("transactionId"))) return false;
+                Files.delete(journal);
                 Files.move(next, directory.resolve("pending.jar"), StandardCopyOption.ATOMIC_MOVE,
                         StandardCopyOption.REPLACE_EXISTING);
                 commit(target, directory, bytes, signature);
