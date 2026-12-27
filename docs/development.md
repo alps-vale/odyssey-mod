@@ -75,9 +75,14 @@ last step that did something, so several in a row share one clock. There is no s
 for a condition. A failed `expect` or `refuse` is reported and the scene goes on; any other
 failure stops it.
 
+An assertion only counts lines from this scene. If a step sent the text, `expect` needs one
+line for each time it was sent, the last one after the latest sending, and `refuse` starts at
+the latest sending. Text that no step sent needs a new line for each `expect`.
+
 Each scene starts with a fresh backend and database, a reconnected mod and an empty chat.
 Its folder holds the screenshots, `transcript.txt` (every chat line shown and every post the
-fake Discord received), `log.txt` and `result.json`. `run` exits with 1 if anything failed.
+fake Discord received), `log.txt` and `result.json`, also when the game or backend dies.
+`run` exits with 1 if anything failed. `run all` plays the most patient scenes last.
 
 `up --as scout,alt` joins a second client; client steps then take `as=alt`. Everyone else is
 a protocol-only client (`observe`) or a server line (`say`). A client needs about 3 GB.
@@ -100,11 +105,36 @@ and Gradle's own `runPlay` is switched off so that the client only starts in the
 
 Scenes and commands do not know Minecraft's version or the backend's language.
 
-- **Another backend** needs a build and a run command (`BACKEND_BUILD` and `BACKEND_RUN` in
-  `ci/play/parts.py`) and the `/lab` HTTP API that `GET /lab` describes: Discord messages and
-  posts, faults, guild moves, and observations by protocol-only clients.
-- **Another Minecraft version** needs a build that writes `client.args`, its server JAR, and a
-  control mod that answers the same HTTP actions as `PlayControl`.
+`up`, `run` and `reload` take `--backend DIR` and `--mod DIR` (or `ODYSSEY_BACKEND_DIR` and
+`ODYSSEY_MOD_DIR`) to use another checkout. The rig builds it, restarts that part and keeps
+using it until `down`:
+
+```sh
+mise run play run all --backend ../other-backend
+```
+
+A checkout that is built differently says how in a `play.toml` at its root. Paths are relative
+to it, and every key is optional:
+
+```toml
+[backend]
+build = ["make", "lab"]
+output = "build/lab"        # rebuilt when a source is newer
+sources = ["src"]
+run = ["build/lab"]         # defaults to the output
+
+[mod]
+build = ["./gradlew", "-Pplay", "playClient"]
+output = "build/play/client.args"
+sources = ["src"]
+server = "~/path/to/minecraft-server.jar"
+```
+
+- **Another backend** listens where `DATABASE_URL`, `LAB_BIND`, `LAB_MOJANG_BIND` and
+  `LAB_PUBLIC_ORIGIN` say, and offers the `/lab` HTTP API that `GET /lab` describes: Discord
+  messages and posts, faults, guild moves, and observations by protocol-only clients.
+- **Another Minecraft version** writes the client's Java arguments, one per line, to its output,
+  answers the same HTTP actions as `PlayControl`, and logs `Bridge connected` when it is.
 
 Connection faults come from `ci/play/link.py`, a proxy between the two, so neither side has
 to cooperate.

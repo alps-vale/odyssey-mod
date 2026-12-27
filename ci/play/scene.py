@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shlex
 import shutil
@@ -9,6 +10,7 @@ import struct
 import sys
 import time
 import unicodedata
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -35,6 +37,7 @@ HELP = """steps, one per line in a scene, or one at a time as `mise run play STE
   expect game|discord|log TEXT [in=SECONDS]   seen within SECONDS (5) of the last action
   refuse game|discord|log TEXT [in=SECONDS]   still not seen by then
   repeat N STEP                               with {n}, or {n:02}, in the step
+`expect` needs a line for every time the scene sent TEXT, and `refuse` counts from the last time it did
 client steps take as=alt to use the second client"""
 
 DISCORD = {
@@ -56,6 +59,9 @@ GLYPH_WIDTHS = {**dict.fromkeys("!,.:;i|'", 2), **dict.fromkeys("l`", 3), **dict
 
 class Failure(Exception):
     pass
+
+
+BROKEN = (Failure, OSError, RuntimeError, TypeError, ValueError, KeyError)
 
 
 def rcon(command: str) -> str:
@@ -114,18 +120,25 @@ class Stage:
     def __init__(self, folder: Path | None = None) -> None:
         self.folder = folder
         self.began = time.time()
-        self.acted = self.linked = self.began
+        self.started = self.acted = self.linked = self.began
         self.clients = parts.clients()
         self.seen = {name: client(name, "state")["entries"] for name in self.clients}
         self.posts = len(lab("GET", "/lab/webhook/posts"))
         self.logs = {part: parts.log_path(part).stat().st_size for part in self.log_parts()}
         self.lines: list[tuple[float, str, str]] = []
         self.spoken: list[tuple[str, str]] = []
+        self.sent: list[tuple[float, tuple[str, ...]]] = []
+        self.met: Counter = Counter()
 
     def log_parts(self) -> list[str]:
         return ["backend", *(f"client-{name}" for name in self.clients)]
 
     def poll(self) -> None:
+        self.poll_game()
+        self.poll_discord()
+        self.poll_logs()
+
+    def poll_game(self) -> None:
         for name in self.clients:
             entries = client(name, "entries", since=self.seen[name])["entries"]
             self.seen[name] += len(entries)
@@ -134,12 +147,16 @@ class Stage:
                 self.lines.append((entry["at"] / 1000, f"{entry['kind']}:{name}", text))
                 if entry["kind"] == "sent":
                     self.spoken.append((parts.CLIENTS[name][0], text))
+
+    def poll_discord(self) -> None:
         posts = lab("GET", "/lab/webhook/posts")[self.posts:]
         self.posts += len(posts)
         for post in posts:
             pictures = sum("image" in embed for embed in post["payload"].get("embeds") or [])
             text = f"{post['username']}: {post['content']}" + (f" [{pictures} picture]" if pictures else "")
             self.lines.append((datetime.fromisoformat(post["timestamp"]).timestamp(), "discord", text))
+
+    def poll_logs(self) -> None:
         for part in self.log_parts():
             with parts.log_path(part).open("rb") as log:
                 log.seek(self.logs[part])
@@ -149,12 +166,27 @@ class Stage:
             for line in data.decode(errors="replace").splitlines():
                 self.lines.append((time.time(), f"log:{part}", line))
 
-    def find(self, source: str, text: str, name: str | None = None, since: float = 0) -> float | None:
-        prefix = {"game": f"game:{name or self.clients[0]}", "discord": "discord", "log": "log:"}[source]
-        for at, origin, line in self.lines:
-            if at >= since and origin.startswith(prefix) and text in line:
-                return at
-        return None
+    def sends(self, *lines: str) -> None:
+        self.sent.append((math.floor(self.started * 1000) / 1000, lines))
+
+    def matches(self, source: str, text: str, name: str | None = None) -> list[float]:
+        prefixes = {"game": f"game:{name or self.clients[0]}", "discord": "discord", "log": "log:"}
+        if source not in prefixes:
+            raise Failure(f"no source {source}; there are {', '.join(prefixes)}")
+        return sorted(at for at, origin, line in self.lines if origin.startswith(prefixes[source]) and text in line)
+
+    def sendings(self, text: str) -> list[float]:
+        return [at for at, lines in self.sent if any(text in line for line in lines)]
+
+    def fresh_match(self, source: str, text: str, name: str | None = None) -> float | None:
+        sendings = self.sendings(text)
+        needed = len(sendings) or self.met[source, text, name] + 1
+        since = sendings[-1] if sendings else 0
+        return next((at for at in self.matches(source, text, name)[needed - 1:] if at >= since), None)
+
+    def unwanted_match(self, source: str, text: str, name: str | None = None) -> float | None:
+        since = max(self.sendings(text), default=0)
+        return next((at for at in self.matches(source, text, name) if at >= since), None)
 
     def until(self, check, seconds: float, since: float | None = None):
         deadline = (time.time() if since is None else since) + seconds
@@ -193,6 +225,8 @@ def chosen(stage: Stage, options: dict) -> str:
 
 @step()
 def say(stage: Stage, player: str, text: str, **options: str) -> None:
+    line = f"{text} [{options['item']}]" if "item" in options else text
+    stage.sends(*(f"{speaker}: {line}" for speaker in (player, options.get("nick", player))))
     name = {"text": f"{player}:", "color": "#00aaaa", "insertion": player}
     if nick := options.get("nick"):
         hover = {"action": "show_text", "value": {"text": f"{nick}'s real name is {player}"}}
@@ -215,11 +249,13 @@ def say(stage: Stage, player: str, text: str, **options: str) -> None:
 
 @step()
 def event(stage: Stage, text: str) -> None:
+    stage.sends(text)
     tell({"text": "", "color": "#55ffff", "extra": [{"text": GUILD_TAB, **MARKER}, {"text": f" {text}"}]})
 
 
 @step()
 def system(stage: Stage, text: str, color: str = "white") -> None:
+    stage.sends(text)
     tell({"text": text, "color": color})
 
 
@@ -227,7 +263,8 @@ def system(stage: Stage, text: str, color: str = "white") -> None:
 def observe(stage: Stage, player: str, text: str) -> None:
     guild = next((each["guild"] for each in lab("GET", "/lab")["players"] if each["name"] == player), None)
     if guild is None:
-        raise Failure(f"no player {player}")
+        raise Failure(f"{player} is in neither Alps nor Vale")
+    stage.sends(f"{player}: {text}")
     lab("POST", f"/lab/{guild.lower()}/observe", {"author": player, "content": text})
 
 
@@ -246,6 +283,7 @@ def discord(stage: Stage, member: str, text: str, reply: str | None = None) -> N
             raise Failure(f"no Discord post holds {reply!r}")
     if member not in DISCORD:
         raise Failure(f"no Discord member {member}; there are {', '.join(DISCORD)}")
+    stage.sends(f"{member}: {text}")
     result = lab("POST", "/lab/discord/messages",
                  {"author_id": DISCORD[member], "content": text, "reply_to_message_id": target})
     sent[result["message_id"]] = text
@@ -267,8 +305,9 @@ def type_(stage: Stage, text: str, **options: str) -> None:
 
 
 def press(name: str, keys: str) -> None:
-    *held, last = keys.split("+")
-    client(name, "key", key=last, modifiers=sum(MODIFIERS[each] for each in held))
+    held = keys.split("+")
+    client(name, "key", keys=[each for each in held if each not in MODIFIERS],
+           modifiers=sum(MODIFIERS.get(each, 0) for each in held))
 
 
 @step()
@@ -349,34 +388,41 @@ def shot(stage: Stage, name: str, **options: str) -> None:
 def wait(stage: Stage, what: str, text: str = "", **options: str) -> None:
     name = chosen(stage, options)
     checks = {
-        "connected": lambda: stage.find("log", "Bridge connected", since=stage.linked),
+        "connected": lambda: any(at >= stage.linked for at in stage.matches("log", "Bridge connected")),
         "world": lambda: client(name, "state")["world"],
         "screen": lambda: client(name, "state")["screen"] == text,
         "refused": lambda: link("state")["refusals"] == 0,
-        "log": lambda: stage.find("log", text),
+        "log": lambda: stage.fresh_match("log", text),
     }
     if what not in checks:
         raise Failure(f"cannot wait for {what}")
     if not stage.until(checks[what], float(options.get("in", 30))):
-        raise Failure(f"still waiting for {what} {text}")
+        raise Failure(f"still waiting for {what} {text}".rstrip())
+    if what == "log":
+        stage.met["log", text, None] += 1
     stage.acted = time.time()
 
 
 @step(action=False)
 def expect(stage: Stage, source: str, text: str, **options: str) -> str:
     seconds = float(options.get("in", 5))
-    at = stage.until(lambda: stage.find(source, text, options.get("as")), seconds, stage.acted)
+    name = options.get("as")
+    at = stage.until(lambda: stage.fresh_match(source, text, name), seconds, stage.acted)
     if not at:
-        raise AssertionError(f"not seen in {seconds:g} s")
+        sent, seen = len(stage.sendings(text)), len(stage.matches(source, text, name))
+        raise AssertionError(f"not seen in {seconds:g} s" if not seen else
+                             f"sent {sent} times but seen {seen} in time" if sent > 1 else
+                             f"only an older line was seen in {seconds:g} s")
     if at > stage.acted + seconds:
         raise AssertionError(f"seen only after {at - stage.acted:.1f} s, wanted {seconds:g} s")
+    stage.met[source, text, name] += 1
     return f"after {max(0, at - stage.acted):.1f} s"
 
 
 @step(action=False)
 def refuse(stage: Stage, source: str, text: str, **options: str) -> str:
     seconds = float(options.get("in", 5))
-    if at := stage.until(lambda: stage.find(source, text, options.get("as")), seconds, stage.acted):
+    if at := stage.until(lambda: stage.unwanted_match(source, text, options.get("as")), seconds, stage.acted):
         raise AssertionError(f"seen after {max(0, at - stage.acted):.1f} s")
     return f"not in {seconds:g} s"
 
@@ -397,6 +443,9 @@ def perform(stage: Stage, words: list[str]) -> str:
         raise Failure(f"no step {name}")
     function, action = STEPS[name]
     options = {key: value for key, _, value in (word.partition("=") for word in arguments if is_option(word))}
+    if action:
+        stage.poll()
+        stage.started = time.time()
     note = function(stage, *(word for word in arguments if not is_option(word)), **options)
     if action:
         stage.acted = time.time()
@@ -422,6 +471,8 @@ def reconnect() -> None:
 
 
 def fresh() -> None:
+    if not parts.clients():
+        raise Failure("no client is running; use `mise run play reload mod`")
     link("up")
     parts.start_backend()
     (parts.STATE / "discord.json").unlink(missing_ok=True)
@@ -443,11 +494,17 @@ def play(path: Path) -> bool:
     folder.mkdir(parents=True)
     for old in sorted(runs.glob("*-*-*"), key=lambda each: each.stat().st_mtime)[:-KEPT_RUNS]:
         shutil.rmtree(old)
-    fresh()
-    stage = Stage(folder)
     steps = [line for line in path.read_text().splitlines() if line.strip()]
     print(f"{path.stem}: {steps.pop(0).removeprefix('about ')}", flush=True)
     results = []
+    try:
+        fresh()
+        stage = Stage(folder)
+    except (*BROKEN, SystemExit) as failure:
+        note = f"could not start: {failure}"
+        print(f"  FAIL {note}")
+        report(folder, False, [{"step": "start", "at": 0, "passed": False, "note": note}], begin, [])
+        return False
     for line in steps:
         words, stopped = shlex.split(line), False
         shown = words[2 if words[0] == "repeat" else 0] in ("expect", "refuse")
@@ -455,27 +512,56 @@ def play(path: Path) -> bool:
             note, passed = perform(stage, words), True
         except AssertionError as failure:
             note, passed = str(failure), False
-        except (Failure, OSError, RuntimeError, TypeError, ValueError, KeyError) as failure:
-            note, passed, stopped = f"stopped: {failure}", False, True
+        except BROKEN as failure:
+            note, passed, stopped = f"stopped: {failure}{dead_parts(failure)}", False, True
         results.append({"step": line, "at": round(time.time() - stage.began, 2), "passed": passed, "note": note})
         if shown or not passed:
             print(f"  {'ok  ' if passed else 'FAIL'} {line}  ({note})", flush=True)
         if stopped:
             break
     passed = all(result["passed"] for result in results)
-    if not passed:
-        client(stage.clients[0], "shot", path=str(folder / "failure.png"))
-    stage.poll()
+    failure_shot = lambda: client(stage.clients[0], "shot", path=str(folder / "failure.png"))
+    lost = [f"{name}: {error}" for name, collect in {
+        **({} if passed else {"failure.png": failure_shot}),
+        "game lines": stage.poll_game, "Discord posts": stage.poll_discord, "logs": stage.poll_logs,
+    }.items() if (error := attempt(collect))]
     stage.write()
-    (folder / "result.json").write_text(json.dumps({"passed": passed, "steps": results}, indent=2))
-    print(f"  {'PASS' if passed else 'FAIL'} in {time.monotonic() - begin:.1f} s; {folder}", flush=True)
+    report(folder, passed, results, begin, lost)
     return passed
+
+
+def attempt(collect) -> str | None:
+    try:
+        collect()
+    except BROKEN as error:
+        return str(error)
+    return None
+
+
+def dead_parts(failure: BaseException) -> str:
+    deadline = time.monotonic() + (3 if isinstance(failure, OSError) else 0)
+    while not (dead := [name for name, alive in parts.running().items() if not alive]):
+        if time.monotonic() >= deadline:
+            return ""
+        time.sleep(0.1)
+    return "; " + ", ".join(f"{name} stopped, see {parts.log_path(name)}" for name in dead)
+
+
+def report(folder: Path, passed: bool, results: list[dict], begin: float, lost: list[str]) -> None:
+    (folder / "result.json").write_text(json.dumps({"passed": passed, "steps": results, "not_collected": lost}, indent=2))
+    for each in lost:
+        print(f"  not collected: {each}", flush=True)
+    print(f"  {'PASS' if passed else 'FAIL'} in {time.monotonic() - begin:.1f} s; {folder}", flush=True)
+
+
+def patience(path: Path) -> float:
+    return max((float(seconds) for seconds in re.findall(r" in=([\d.]+)", path.read_text())), default=0)
 
 
 def run(names: list[str]) -> None:
     paths = [Path(name) if Path(name).is_file() else SCENES / f"{name}.txt" for name in names]
     if "all" in names:
-        paths = sorted(SCENES.glob("*.txt"))
+        paths = sorted(SCENES.glob("*.txt"), key=lambda path: (patience(path), path))
     if missing := [str(path) for path in paths if not path.is_file()]:
         sys.exit(f"play: no scene {', '.join(missing)}; there are "
                  + ", ".join(sorted(path.stem for path in SCENES.glob("*.txt"))))

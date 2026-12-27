@@ -6,22 +6,31 @@ import shutil
 import socket
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from pathlib import Path
 
 import host
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = Path(os.environ["PLAY_STATE"]) if "PLAY_STATE" in os.environ else None
-BACKEND = Path(os.environ.get("ODYSSEY_BACKEND_DIR") or next(
-    (lab.parents[1] for lab in ROOT.parent.glob("*/examples/reply_lab.rs")), ROOT.parent / "backend"))
-BACKEND_BUILD = ["cargo", "build", "--locked", "--example", "reply_lab"]
-BACKEND_RUN = Path(os.environ.get("CARGO_TARGET_DIR", BACKEND / "target")) / "debug" / "examples" / "reply_lab"
-CLIENT_BUILD = ["./gradlew", "--no-daemon", "-q", "-Pplay", "playClient"]
-CLIENT_ARGS = ROOT / "build" / "play" / "client.args"
-SERVER_JAR = Path.home() / ".gradle/caches/fabric-loom/1.21.11/minecraft-server.jar"
+CHECKOUTS = {"backend": "ODYSSEY_BACKEND_DIR", "mod": "ODYSSEY_MOD_DIR"}
+PLANS = {
+    "backend": {
+        "build": ["cargo", "build", "--locked", "--example", "reply_lab"],
+        "output": os.environ.get("CARGO_TARGET_DIR", "target") + "/debug/examples/reply_lab",
+        "sources": ["Cargo.toml", "Cargo.lock", "src", "examples", "migrations", "templates", "assets", "vendor"],
+    },
+    "mod": {
+        "build": ["./gradlew", "--no-daemon", "-q", "-Pplay", "playClient"],
+        "output": "build/play/client.args",
+        "sources": ["build.gradle.kts", "gradle.properties", "settings.gradle.kts", "src/main", "src/play"],
+        "server": "~/.gradle/caches/fabric-loom/1.21.11/minecraft-server.jar",
+    },
+}
 
 POSTGRES, BRIDGE, MOJANG, LAB, LINK = 55471, 47820, 47821, 47822, 47823
 SERVER, RCON, CONTROL = 25599, 25598, 47830
@@ -46,6 +55,23 @@ SERVER_PROPERTIES = {
 }
 
 
+def checkout(part: str) -> Path:
+    if chosen := os.environ.get(CHECKOUTS[part]):
+        return Path(chosen).resolve()
+    if part == "mod":
+        return ROOT
+    return next((lab.parents[1] for lab in ROOT.parent.glob("*/examples/reply_lab.rs")), ROOT.parent / "backend")
+
+
+def plan(part: str) -> dict:
+    own = checkout(part) / "play.toml"
+    return PLANS[part] | (tomllib.loads(own.read_text()).get(part, {}) if own.is_file() else {})
+
+
+def output(part: str) -> Path:
+    return checkout(part) / plan(part)["output"]
+
+
 def http(port: int, method: str, path: str, body: dict | None = None, timeout: float = 70) -> object:
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method,
@@ -55,6 +81,8 @@ def http(port: int, method: str, path: str, body: dict | None = None, timeout: f
             return json.loads(response.read() or b"null")
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"{path}: {error.read().decode()}") from None
+    except HTTPException as error:
+        raise ConnectionError(f"{path}: {error!r}") from None
 
 
 def lab(method: str, path: str, body: dict | None = None) -> object:
@@ -120,7 +148,8 @@ def start_postgres() -> None:
 
 
 def start_backend() -> None:
-    start("backend", [BACKEND_RUN], STATE, NO_COLOR="1",
+    command = plan("backend").get("run", [output("backend")])
+    start("backend", command, checkout("backend"), NO_COLOR="1",
           DATABASE_URL=f"postgres://odyssey@127.0.0.1:{POSTGRES}/postgres", LAB_BIND=f"127.0.0.1:{LAB}",
           LAB_MOJANG_BIND=f"127.0.0.1:{MOJANG}", LAB_MOJANG_STRICT="1",
           LAB_PUBLIC_ORIGIN=f"http://127.0.0.1:{BRIDGE}")
@@ -137,7 +166,7 @@ def start_server() -> None:
     folder.mkdir(exist_ok=True)
     (folder / "eula.txt").write_text("eula=true\n")
     (folder / "server.properties").write_text("".join(f"{key}={value}\n" for key, value in SERVER_PROPERTIES.items()))
-    start("server", [shutil.which("java"), "-Xmx1G", "-XX:+UseSerialGC", "-jar", SERVER_JAR, "nogui"], folder)
+    start("server", [shutil.which("java"), "-Xmx1G", "-XX:+UseSerialGC", "-jar", Path(plan("mod")["server"]).expanduser(), "nogui"], folder)
     ready("server", lambda: listening(RCON))
     import scene
     for command in ("gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false",
@@ -175,7 +204,7 @@ def start_client(name: str) -> None:
         **{f"minecraft.api.{api}.host": f"http://127.0.0.1:{MOJANG}" for api in ("session", "services", "profiles")},
     }
     start(part, [shutil.which("java"), "-Xmx3G", "-XX:+UseSerialGC", *(f"-D{k}={v}" for k, v in properties.items()),
-                 *CLIENT_ARGS.read_text().split("\n"), "--username", player, "--uuid", uuid, "--width", SIZE[0], "--height", SIZE[1],
+                 *output("mod").read_text().split("\n"), "--username", player, "--uuid", uuid, "--width", SIZE[0], "--height", SIZE[1],
                  "--quickPlayMultiplayer", properties["odyssey.play.server"]],
           folder, DISPLAY=(STATE / f"{screen}.display").read_text().strip(), ALSOFT_DRIVERS="null")
     ready(part, lambda: contains(log_path(part), "Bridge connected"), 120)

@@ -103,10 +103,12 @@ object PlayControl : ClientModInitializer {
                 }
             }
             "key" -> {
-                val key = InputConstants.getKey("key.keyboard.${body.get("key").asString}").value
-                val event = KeyEvent(key, 0, body.get("modifiers").asInt)
-                onClient { keyboard.playKey(window, 1, event) }
-                ticks(1) { keyboard.playKey(window, 0, event) }
+                val modifiers = body.get("modifiers").asInt
+                val events = body.getAsJsonArray("keys").map {
+                    KeyEvent(InputConstants.getKey("key.keyboard.${it.asString}").value, 0, modifiers)
+                }
+                onClient { events.forEach { keyboard.playKey(window, 1, it) } }
+                ticks(1) { events.asReversed().forEach { keyboard.playKey(window, 0, it) } }
             }
             "mouse" -> {
                 onClient { repeat(2) { mouse.playMove(window, body.get("x").asDouble, body.get("y").asDouble) } }

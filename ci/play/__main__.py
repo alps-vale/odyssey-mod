@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -21,13 +22,6 @@ import scene
 UNIT = f"odyssey-play-{ID}"
 DESKTOP = ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "PULSE_SERVER", "NOTIFY_SOCKET")
 PACK = Path(os.environ.get("ODYSSEY_WYNN_PACK", Path.home() / ".cache/sequoia-bridge-rig/wynncraft.zip"))
-SOURCES = {
-    "backend": (parts.BACKEND_RUN, parts.BACKEND, ("Cargo.toml", "Cargo.lock", "src", "examples", "migrations",
-                                                 "templates", "assets", "vendor")),
-    "mod": (parts.CLIENT_ARGS, ROOT, ("build.gradle.kts", "gradle.properties", "settings.gradle.kts", "src/main",
-                                      "src/play")),
-}
-
 
 def alive() -> bool:
     return subprocess.run(["systemctl", "--user", "is-active", "-q", UNIT]).returncode == 0
@@ -39,13 +33,13 @@ def require_alive() -> None:
 
 
 def build(part: str) -> None:
-    output, folder, sources = SOURCES[part]
-    files = (path for source in sources for path in [folder / source, *(folder / source).rglob("*")])
+    output, folder, plan = parts.output(part), parts.checkout(part), parts.plan(part)
+    files = (path for source in plan["sources"] for path in [folder / source, *(folder / source).rglob("*")])
     newest = max((path.stat().st_mtime for path in files if path.exists()), default=0)
     if output.exists() and output.stat().st_mtime > newest:
         print(f"  {'build ' + part:<14} current", flush=True)
         return
-    command = parts.BACKEND_BUILD if part == "backend" else parts.CLIENT_BUILD
+    command = plan["build"]
     if shutil.which("sequoia-heavy"):
         command = ["sequoia-heavy", "--memory", "7G", "--seconds", "280", "--", *command]
     begin = time.monotonic()
@@ -94,24 +88,43 @@ def create_sandbox() -> None:
 
 def inside(*arguments: str) -> None:
     sys.stdout.flush()
-    keep = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "PLAY_STATE", "ODYSSEY_BACKEND_DIR", "CARGO_TARGET_DIR")
-            if key in os.environ}
+    names = ("PATH", "HOME", "LANG", "PLAY_STATE", "CARGO_TARGET_DIR", *parts.CHECKOUTS.values())
+    keep = {name: os.environ[name] for name in names if name in os.environ}
     reply = host.call(STATE, {"do": "exec", "argv": [sys.executable, str(Path(__file__).parent), "--inside", *arguments],
                               "env": keep, "cwd": os.getcwd()}, (1, 2))
     if reply["exit"]:
         sys.exit(reply["exit"])
 
 
+def choose_checkouts(options: argparse.Namespace) -> list[str]:
+    record = STATE / "checkouts.json"
+    before = json.loads(record.read_text()) if record.exists() and alive() else {}
+    chosen = {}
+    for part, variable in parts.CHECKOUTS.items():
+        wanted = getattr(options, part, None) or os.environ.get(variable) or before.get(part) or parts.checkout(part)
+        chosen[part] = str(Path(wanted).resolve())
+        if not Path(chosen[part]).is_dir():
+            sys.exit(f"play: no {part} checkout at {chosen[part]}; use --{part} DIR or set {variable}")
+        os.environ[variable] = chosen[part]
+    STATE.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps(chosen))
+    return [part for part in chosen if before and before.get(part) != chosen[part]]
+
+
+def switch(changed: list[str]) -> None:
+    for part in changed:
+        print(f"  {part} from {os.environ[parts.CHECKOUTS[part]]}")
+        build(part)
+        inside("reload", part)
+
+
 def up(names: list[str]) -> None:
     missing = [tool for tool in ("bwrap", "sway", "systemd-run", "postgres", "java", "cargo") if not shutil.which(tool)]
     if missing:
         sys.exit(f"play: missing {', '.join(missing)}")
-    if not parts.BACKEND.is_dir():
-        sys.exit("play: no backend checkout beside this one; set ODYSSEY_BACKEND_DIR")
     if not PACK.is_file():
         sys.exit(f"play: no Wynncraft resource pack at {PACK}; set ODYSSEY_WYNN_PACK to one a client downloaded")
     begin = time.monotonic()
-    STATE.mkdir(parents=True, exist_ok=True)
     running = host.call(STATE, {"do": "status"}) if alive() else {}
     if not running.get("backend"):
         build("backend")
@@ -141,6 +154,8 @@ def status() -> None:
         sys.exit(1)
     for part, running in host.call(STATE, {"do": "status"}).items():
         print(f"  {part:<14} {'running' if running else 'STOPPED'}  {parts.log_path(part)}")
+    for part, variable in parts.CHECKOUTS.items():
+        print(f"  {part} from {os.environ[variable]}")
     inside("state")
 
 
@@ -163,12 +178,20 @@ def main() -> None:
     play = commands.add_parser("run", help="play scenes: names from ci/play/scenes, or files")
     play.add_argument("scenes", nargs="+")
     part = commands.add_parser("reload", help="rebuild and restart one part")
-    part.add_argument("part", choices=sorted(SOURCES))
+    part.add_argument("part", choices=sorted(parts.PLANS))
+    for command in (start, play, part):
+        for each in parts.CHECKOUTS:
+            command.add_argument(f"--{each}", metavar="DIR", help=f"use the {each} in DIR from now until `down`")
     for name in scene.STEPS:
         commands.add_parser(name, add_help=False)
     options, words = parser.parse_known_args()
-    if options.command in scene.STEPS:
+    if options.command == "down":
+        down()
+        return
+    if options.command != "up" and not (options.command == "status" and not alive()):
         require_alive()
+    changed = choose_checkouts(options)
+    if options.command in scene.STEPS:
         inside("step", options.command, *words)
     elif words:
         parser.error(f"unexpected {' '.join(words)}")
@@ -176,18 +199,17 @@ def main() -> None:
         names = options.names.split(",")
         if unknown := set(names) - set(parts.CLIENTS):
             parser.error(f"unknown client {', '.join(unknown)}")
+        switch(changed)
         up(names)
-    elif options.command == "down":
-        down()
     elif options.command == "status":
         status()
+    elif options.command == "run":
+        switch(changed)
+        inside("run", *options.scenes)
     else:
-        require_alive()
-        if options.command == "run":
-            inside("run", *options.scenes)
-        else:
-            build(options.part)
-            inside("reload", options.part)
+        switch([part for part in changed if part != options.part])
+        build(options.part)
+        inside("reload", options.part)
 
 
 if __name__ == "__main__":

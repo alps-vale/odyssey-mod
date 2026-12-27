@@ -41,6 +41,10 @@ run_windows = "cmd.exe /d /c gradlew.bat runItemSmoke"
 description = "Test the version/artifact/Discord release helpers without sending a message"
 run = "python ci/test_release.py"
 
+[tasks.test-play]
+description = "Test how play scenes judge what they see, without a game"
+run = "python ci/test_play.py"
+
 [tasks.build]
 description = "Build and remap Odyssey without installing it into PrismLauncher"
 run = "./gradlew build"
@@ -60,7 +64,7 @@ run = "python ci/play"
 
 [tasks.ci]
 description = "Run workflow lint and the complete Gradle build/test graph"
-depends = ["workflow-lint", "test-release", "build-ci"]
+depends = ["workflow-lint", "test-release", "test-play", "build-ci"]
 
 [tasks.build-ci]
 description = "Build, test, and bundle compiled cross-platform updater checks"
