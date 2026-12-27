@@ -34,6 +34,10 @@ if [[ $script == *wynn* ]]; then
     ln -s "$wynn" "$run/resourcepacks/wynncraft.zip"
     echo "[prefix]$(dirname "$wynn")" >"$run/allowed_symlinks.txt"
 fi
+if [[ -d ${mods:-/none}/shaderpacks ]]; then
+    cp -R "$mods/shaderpacks" "$run/"
+    printf 'enableShaders=true\nshaderPack=%s\n' "$(ls "$mods/shaderpacks" | head -1)" >"$run/config/iris.properties"
+fi
 packs='["vanilla","fabric"]'
 [[ -z ${START_PACK:-} ]] || packs="[\"vanilla\",\"fabric\",\"file/$START_PACK\"]"
 cat >"$run/options.txt" <<E2
@@ -68,7 +72,6 @@ for _ in {1..40}; do
     if [[ -s $out/sway.env ]]; then break; fi
     sleep 0.25
 done
-# shellcheck disable=SC1091
 source "$out/sway.env"
 
 export ALSOFT_DRIVERS=null __GLX_VENDOR_LIBRARY_NAME=nvidia VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json

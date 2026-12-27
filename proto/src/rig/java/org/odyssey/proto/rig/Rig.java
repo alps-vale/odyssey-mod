@@ -94,10 +94,19 @@ public final class Rig implements ClientModInitializer {
                 settle("plain-repaired");
                 if (Ui.failed) throw new IllegalStateException("did not recover");
             }
+            case "say" -> {
+                call(() -> Game.show(null));
+                chatLine();
+                Thread.sleep(1000);
+                Game.shot("chat.png");
+                Thread.sleep(400);
+                Game.shot("chat-later.png");
+            }
             case "shot" -> {
                 show();
                 Thread.sleep(2000);
                 Game.shot("panel.png");
+                say("panel failed=%s quads=%d pages=%d".formatted(Ui.failed, Ui.QUADS.count, Gpu.pages()));
             }
             case "wait" -> Thread.sleep(3000);
             default -> throw new IllegalArgumentException(step);
@@ -220,7 +229,7 @@ public final class Rig implements ClientModInitializer {
         until("reload", 90, () -> !Game.loading());
         Thread.sleep(1500);
         Game.shot(name + ".png");
-        say("%s failed=%s quads=%d".formatted(name, Ui.failed, Ui.QUADS.count));
+        say("%s failed=%s quads=%d pages=%d".formatted(name, Ui.failed, Ui.QUADS.count, Gpu.pages()));
     }
 
     private void frame(float time, String name) throws Exception {

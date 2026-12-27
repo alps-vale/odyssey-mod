@@ -145,6 +145,12 @@ public final class Gpu {
 
     public static void clearPages() { java.util.Arrays.fill(PAGES, null); }
 
+    public static int pages() {
+        int n = 0;
+        for (GpuTextureView page : PAGES) if (page != null) n++;
+        return n;
+    }
+
     public static boolean closed() {
         for (GpuTextureView page : PAGES) if (page != null && page.isClosed()) return true;
         return false;

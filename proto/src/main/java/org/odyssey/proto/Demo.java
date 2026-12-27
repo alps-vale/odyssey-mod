@@ -6,11 +6,13 @@ import java.util.List;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.resources.Identifier;
 import org.joml.Matrix4f;
 
 public final class Demo {
     private static final int LILAC = 0xFF8A6BFF, TEAL = 0xFF35D0C0, OFF = 0xFF3A3150, INK = 0xFFF4EFFF, DIM = 0xFFA79FBC;
-    private static final String[] ROWS = {"Animated names", "Role badges", "Emoji", "Mention sound", "Reduced motion"};
+    private static final String[] ROWS = {"Animated names", "Role badges", "Emoji \u263A \u6F22\u5B57", "Mention sound", "Reduced motion"};
     public final Toggle[] toggles = new Toggle[ROWS.length];
     private final List<Label> labels = new ArrayList<>();
     private final Quads quads = Ui.QUADS;
@@ -131,7 +133,7 @@ public final class Demo {
     }
 
     private void text(String text, int x, int y, int size, int color, int step) {
-        Component component = Component.literal(text);
+        Component component = Component.literal(text).withStyle(style -> style.withFont(new FontDescription.Resource(Identifier.withDefaultNamespace(text.equals("Settings") ? "uniform" : "default"))));
         int px = size * s, before = quads.count;
         boolean[] fits = {Ui.ready()};
         font.prepareText(component.getVisualOrderText(), 0, 0, color, false, false, 0).visit(new Font.GlyphVisitor() {
