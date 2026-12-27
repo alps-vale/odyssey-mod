@@ -77,7 +77,10 @@ public final class Demo {
         }
         if (gpu) canvas.layer(0, 0, split);
         else for (int i = 0; i < split; i++) plain(canvas, i);
-        for (Label label : labels) canvas.text(font, label.text, label.x / s, label.y / s, label.size, label.color);
+        for (int i = 0; i < labels.size(); i++) {
+            Label label = labels.get(i);
+            canvas.text(font, label.text, label.x / s, label.y / s, label.size, label.color);
+        }
         canvas.item(x0 / s + 262, y0 / s + 9);
         if (gpu) canvas.layer(1, split, quads.count - split);
         else for (int i = split; i < quads.count; i++) plain(canvas, i);

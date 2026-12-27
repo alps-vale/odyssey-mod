@@ -17,7 +17,7 @@ import org.slf4j.LoggerFactory;
 
 public final class Rig implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("proto");
-    private static final String[] KINDS = {"draw", "build", "glyph", "bind", "upload"};
+    private static final String[] KINDS = {"draw", "build", "glyph", "bind", "upload", "submit"};
     private final Minecraft mc = Minecraft.getInstance();
     private PanelScreen panel;
 

@@ -17,6 +17,7 @@ abstract class GuiRendererMixin {
     private void odyssey$instances(RenderPass pass, int indices, int instances, int first, int base, int firstInstance, Operation<Void> draw,
             @Local RenderPipeline pipeline) {
         int kind = Gpu.kind(pipeline);
+        if (kind >= 0) Gpu.bind(pass);
         if (kind >= 0) Timer.begin(pass, kind);
         draw.call(pass, indices, kind < 0 ? instances : Gpu.instances(kind), first, base, firstInstance);
         if (kind >= 0) Timer.end(pass);

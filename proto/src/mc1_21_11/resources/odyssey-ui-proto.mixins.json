@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "package": "org.odyssey.proto.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["CachedFontProviderMixin", "GraphicsAccessor", "GuiRendererMixin"],
+  "injectors": { "defaultRequire": 0 }
+}

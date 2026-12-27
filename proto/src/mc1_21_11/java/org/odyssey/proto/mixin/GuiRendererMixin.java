@@ -23,6 +23,7 @@ abstract class GuiRendererMixin {
     @WrapOperation(method = "executeDraw", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderPass;drawIndexed(IIII)V"))
     private void odyssey$instances(RenderPass pass, int base, int first, int indices, int instances, Operation<Void> draw) {
         int kind = Gpu.kind(odyssey$pipeline);
+        if (kind >= 0) Gpu.bind(pass);
         if (kind >= 0) Timer.begin(pass, kind);
         draw.call(pass, base, first, indices, kind < 0 ? instances : Gpu.instances(kind));
         if (kind >= 0) Timer.end(pass);

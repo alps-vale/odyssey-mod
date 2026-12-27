@@ -27,7 +27,9 @@ dependencies {
 }
 
 sourceSets.main {
-    java.srcDirs("src/rig/java", if (modern) "src/mc26/java" else "src/mc1_21_11/java")
+    val own = if (modern) "src/mc26" else "src/mc1_21_11"
+    java.srcDirs("src/rig/java", "$own/java")
+    resources.srcDir("$own/resources")
 }
 
 extensions.configure<JavaPluginExtension> { toolchain.languageVersion = JavaLanguageVersion.of(java) }

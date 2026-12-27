@@ -4,9 +4,9 @@ import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
 
 public final class Probe {
-    public static final int DRAW = 0, BUILD = 1, GLYPH = 2, BIND = 3, UPLOAD = 4;
+    public static final int DRAW = 0, BUILD = 1, GLYPH = 2, BIND = 3, UPLOAD = 4, SUBMIT = 5;
     private static final ThreadMXBean THREADS = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-    public static final long[] BYTES = new long[5], NANOS = new long[5], CALLS = new long[5], GPU_NANOS = new long[5], GPU_DRAWS = new long[5];
+    public static final long[] BYTES = new long[6], NANOS = new long[6], CALLS = new long[6], GPU_NANOS = new long[5], GPU_DRAWS = new long[5];
     private static final long[] ALLOCATED = new long[8], STARTED = new long[8];
     private static final int[] KINDS = new int[8];
     private static int depth;

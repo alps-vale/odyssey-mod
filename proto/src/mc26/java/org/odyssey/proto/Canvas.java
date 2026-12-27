@@ -18,7 +18,9 @@ public final class Canvas {
         Layer layer = layers[i];
         if (layer == null || layer.first() != first || layer.count() != count || Ui.dirty)
             layers[i] = layer = new Layer(Gpu.LAYERS[i], Gpu.layer(i, count), new ScreenRectangle(0, 0, graphics.guiWidth(), graphics.guiHeight()), first, count);
+        Probe.begin(Probe.SUBMIT);
         ((GraphicsAccessor) graphics).odyssey$state().addGuiElement(layer);
+        Probe.end();
     }
 
     public void fill(int x0, int y0, int x1, int y1, int color) { graphics.fill(x0, y0, x1, y1, color); }
