@@ -20,6 +20,7 @@ internal interface UpdateFiles {
     /** Returns the transaction owned by the launched helper, or null on cancellation. */
     fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String?
     fun cancel(transaction: String)
+    fun countInterruption(): Int
 }
 
 internal class FabricUpdateFiles : UpdateFiles {
@@ -30,6 +31,7 @@ internal class FabricUpdateFiles : UpdateFiles {
     override val canDownload get() = target != null
     override fun wasRolledBack() = target?.let(UpdateApplier::wasRolledBack) == true
     override fun cancel(transaction: String) = UpdateApplier.cancel(requireNotNull(target), transaction)
+    override fun countInterruption() = UpdateApplier.countInterruption(requireNotNull(target))
 
     override fun latest(manual: Boolean): VerifiedUpdate? {
         val (bytes, signature) = cache.read(manual) {

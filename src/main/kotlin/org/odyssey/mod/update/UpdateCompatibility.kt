@@ -15,7 +15,15 @@ internal object UpdateCompatibility {
     fun missing(manifest: UpdateManifest, installed: Map<String, String>): String? =
         manifest.requirements().entries.sortedBy { it.key }.firstOrNull { (id, requirement) ->
             installed[id]?.let { VersionPredicate.parse(requirement).test(Version.parse(it)) } != true
-        }?.let { (id, requirement) -> "$id $requirement" }
+        }?.let { (id, requirement) ->
+            val version = requirement.removePrefix(">=").substringBefore('+')
+            "${NAMES.getValue(id)} $version" + if (requirement.startsWith(">=")) " or newer" else ""
+        }
+
+    private val NAMES = mapOf(
+        "minecraft" to "Minecraft", "java" to "Java", "fabricloader" to "Fabric Loader",
+        "fabric-api" to "Fabric API", "fabric-language-kotlin" to "Fabric Language Kotlin",
+    )
 
     fun verifyMetadata(jar: Path, manifest: UpdateManifest) {
         ZipFile(jar.toFile()).use { zip ->

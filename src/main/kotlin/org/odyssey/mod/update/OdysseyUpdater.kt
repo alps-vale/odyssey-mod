@@ -46,14 +46,23 @@ internal class OdysseyUpdater(
 
     fun start() = submit(false, automaticRun = true) {
         val pending = files.pending()
-        if (pending != null) {
-            status = UpdateNotice("The last update didn't install. Try again?", UpdateNotice.Action.Download(pending.manifest.version()), true)
-            notify(status)
-        } else {
-            if (files.consumeInstalledVersion() == version)
-                notify(UpdateNotice("Updated to v$version.", UpdateNotice.Action.Notes(version)))
-            if (checksEnabled) checkRelease(false)
+        if (pending == null && files.consumeInstalledVersion() == version)
+            notify(UpdateNotice("Updated to v$version.", UpdateNotice.Action.Notes(version)))
+        if (pending != null || checksEnabled) runInBackground(pending)
+    }
+
+    private fun runInBackground(pending: VerifiedUpdate? = files.pending()) {
+        if (pending == null || readyVersion != null) return checkRelease(false)
+        val offered = pending.manifest.version()
+        if (!shouldInstall || !files.canDownload) {
+            status = UpdateNotice("The last update didn't install. Try again?", UpdateNotice.Action.Download(offered), true)
+            if (announced.add(offered)) notify(status)
+            return
         }
+        if (reportMissing(pending, manual = false)) return
+        if (files.countInterruption() >= PERSISTENT_FAILURES && announced.add(offered))
+            notify(UpdateNotice("Odyssey can't install updates by itself here. Get v$offered from", UpdateNotice.Action.Releases, true))
+        stage(pending, background = true)
     }
 
     fun check() = submit(true) { checkRelease(true) }
@@ -80,7 +89,7 @@ internal class OdysseyUpdater(
         if (!matchesOffer(expectedVersion, release.manifest.version())) return@submit
         val missing = files.missing(release)
         if (missing != null) {
-            notify(UpdateNotice("Odyssey ${release.manifest.version()} needs $missing. Update your instance first.",
+            notify(UpdateNotice("Odyssey ${release.manifest.version()} needs $missing. Update it in your launcher.",
                 UpdateNotice.Action.Releases, true))
             return@submit
         }
@@ -103,7 +112,7 @@ internal class OdysseyUpdater(
                 if (background) UpdateNotice.Action.AskFirst else null)
             // Opting out just after the journal was committed must still stop the helper.
             if (background && !shouldInstall) cancelAutomatic()
-            else if (!closed) notify(status)
+            else if (!closed && !background) notify(status)
         }
     }
 
@@ -128,7 +137,7 @@ internal class OdysseyUpdater(
     }
 
     private fun checkSoon() = submit(false, queue = true, automaticRun = true) {
-        if (checksEnabled) checkRelease(false)
+        if (checksEnabled) runInBackground()
     }
 
     private fun cancelAutomatic() {
@@ -167,12 +176,7 @@ internal class OdysseyUpdater(
             if (manual) notify(status)
             return
         }
-        val missing = files.missing(release)
-        if (missing != null) {
-            status = UpdateNotice("v$latest needs $missing. Update your instance first.", UpdateNotice.Action.Releases, true)
-            if (manual) notify(status)
-            return
-        }
+        if (reportMissing(release, manual)) return
         candidate = release
         if (closed || (!manual && !checksEnabled)) return
         val rollback = files.canDownload && files.wasRolledBack()
@@ -189,6 +193,14 @@ internal class OdysseyUpdater(
         if (offer && (announced.add(latest) || manual)) notify(status)
     }
 
+    private fun reportMissing(release: VerifiedUpdate, manual: Boolean): Boolean {
+        val missing = files.missing(release) ?: return false
+        val latest = release.manifest.version()
+        status = UpdateNotice("Odyssey $latest needs $missing. Update it in your launcher.", UpdateNotice.Action.Releases, true)
+        if (announced.add(latest) || manual) notify(status)
+        return true
+    }
+
     private fun scheduleNext() = synchronized(scheduling) {
         nextCheck?.cancel(false)
         nextCheck = null
@@ -196,7 +208,7 @@ internal class OdysseyUpdater(
         // Sleep between requests, add jitter, and back off failures up to four hours.
         val minutes = (Random.nextLong(25, 36) * (1L shl failures.coerceAtMost(4))).coerceAtMost(240)
         nextCheck = worker.schedule({
-            submit(false, automaticRun = true) { if (checksEnabled) checkRelease(false) }
+            submit(false, automaticRun = true) { if (checksEnabled) runInBackground() }
         }, minutes, TimeUnit.MINUTES)
     }
 
@@ -224,5 +236,9 @@ internal class OdysseyUpdater(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val PERSISTENT_FAILURES = 5
     }
 }

@@ -320,6 +320,33 @@ class UpdateApplierTest {
         }
     }
 
+    @Test void anUpdateInterruptedWithItsHelperInstallsAfterTheNextGame() throws Exception {
+        Process parent = startParent();
+        Process helper = helper(fixtureHelper(), parent);
+        Thread.sleep(600);
+        assertTrue(helper.isAlive());
+        helper.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+        parent.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+        assertArrayEquals(previous, Files.readAllBytes(target));
+        for (int count = 1; count <= 2; count++) {
+            assertEquals(UpdateApplier.PendingState.PENDING, UpdateApplier.reconcile(target, key.getPublic()));
+            assertEquals(count, UpdateApplier.countInterruption(target));
+        }
+        parent = startParent();
+        helper = helper(fixtureHelper(), parent);
+        try {
+            parent.getOutputStream().write(1); parent.getOutputStream().flush();
+            assertTrue(parent.waitFor(5, TimeUnit.SECONDS));
+            assertTrue(helper.waitFor(15, TimeUnit.SECONDS));
+            assertEquals(0, helper.exitValue(), new String(helper.getInputStream().readAllBytes()));
+            assertEquals(UpdateManifest.verify(manifest, signature, key.getPublic()).sha256(), UpdateManifest.digest(target));
+            assertEquals(UpdateApplier.PendingState.NONE, UpdateApplier.reconcile(target, key.getPublic()));
+        } finally {
+            parent.destroyForcibly();
+            helper.destroyForcibly();
+        }
+    }
+
     @Test @EnabledOnOs(OS.WINDOWS) void waitsOutRealWindowsDeleteSharingLockAfterGameExits() throws Exception {
         var lockerBuilder = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                 "$f=[System.IO.File]::Open($env:ODYSSEY_TEST_TARGET,[System.IO.FileMode]::Open,"

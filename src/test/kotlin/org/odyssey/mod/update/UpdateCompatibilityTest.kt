@@ -17,9 +17,9 @@ class UpdateCompatibilityTest {
             mapOf("minecraft" to "1.21.11", "java" to ">=21", "fabricloader" to ">=0.19.3"))
         val versions = mapOf("minecraft" to "1.21.11", "java" to "21", "fabricloader" to "0.19.3")
         assertNull(UpdateCompatibility.missing(manifest, versions))
-        assertEquals("minecraft 1.21.11", UpdateCompatibility.missing(manifest, versions + ("minecraft" to "1.21.10")))
+        assertEquals("Minecraft 1.21.11", UpdateCompatibility.missing(manifest, versions + ("minecraft" to "1.21.10")))
         assertNull(UpdateCompatibility.missing(manifest, versions + ("java" to "25")))
-        assertEquals("java >=21", UpdateCompatibility.missing(manifest, versions + ("java" to "20")))
-        assertEquals("fabricloader >=0.19.3", UpdateCompatibility.missing(manifest, versions - "fabricloader"))
+        assertEquals("Java 21 or newer", UpdateCompatibility.missing(manifest, versions + ("java" to "20")))
+        assertEquals("Fabric Loader 0.19.3 or newer", UpdateCompatibility.missing(manifest, versions - "fabricloader"))
     }
 }

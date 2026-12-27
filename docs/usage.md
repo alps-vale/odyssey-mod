@@ -58,17 +58,19 @@ When the player can be confirmed, including through a nickname, the action posts
 
 ## Updates
 
-Starting with 0.3.18, Odyssey checks for stable releases at startup and about every 30 minutes while you play. It downloads compatible updates in the background by default. You'll see a single message when one is ready. Keep playing as long as you like. The update installs when you quit Minecraft completely. Rejoining a server leaves the game running.
+Odyssey updates itself. It downloads new versions while you play and installs them when you quit Minecraft. The next time you play, one message tells you which version you're on, with a link to **What's new**. If your computer turns off before an update finishes, it finishes after your next session.
 
-Next time you play, click **What's new** to read the release notes for your installed version.
+If you'd rather decide yourself:
 
-- Click **Ask first** or use `/odyssey update auto off` to cancel an automatic update before quitting. Future releases get a **Download** button instead.
-- Use `/odyssey update checks off` to stop background checks and cancel any automatic update. Turn checks back on with `/odyssey update checks on`. Odyssey remembers your download preference separately.
-- You can always check and download manually. Updates you explicitly requested still install when you quit.
+- `/odyssey update auto off` cancels a waiting update and shows a **Download** button for future ones.
+- `/odyssey update checks off` stops looking for updates.
+- `/odyssey update` shows whether an update is waiting.
+
+Versions 0.3.4 through 0.3.17 can't do this yet. Click **Download** once, wait until it says the update is ready, then quit Minecraft and start it again.
 
 Checks fetch only public release metadata, without account identifiers, and back off if the release host is unavailable. Updates work on Windows, Linux, and macOS, and Odyssey verifies the release signature, JAR, and required dependencies before replacing the installed mod.
 
-If an update fails, run `/odyssey update download` to retry. To roll back, close Minecraft and copy `mods/.odyssey-update/previous.jar` over the installed Odyssey JAR. On versions with rollback detection, automatic installation pauses until you request a download. If Minecraft can't start at all, close it and replace the Odyssey JAR manually.
+If Odyssey can't install updates in your setup, it tells you and links to the download. To roll back, close Minecraft and copy `mods/.odyssey-update/previous.jar` over the installed Odyssey JAR. On versions with rollback detection, automatic installation pauses until you request a download. If Minecraft can't start at all, close it and replace the Odyssey JAR manually.
 
 ## Settings
 
