@@ -29,10 +29,8 @@ internal class GuildEventActors(private val aliases: NicknameAliases = NicknameA
     fun isDeparture(origin: ChatOrigin, packet: Component, event: GuildEvent, actor: String?, username: String): Boolean {
         val player = when (event) {
             is GuildEvent.MemberLeft -> actor ?: event.player
-            is GuildEvent.MemberKicked -> {
-                if (event.player.equals(username, ignoreCase = true)) return true
-                GuildEventParser.realName(packet, event.player) ?: aliases.resolve(origin, event.player)
-            }
+            is GuildEvent.MemberKicked ->
+                GuildEventParser.realName(packet, event.player) ?: aliases.resolve(origin, event.player) ?: event.player
             else -> return false
         }
         return player.equals(username, ignoreCase = true)

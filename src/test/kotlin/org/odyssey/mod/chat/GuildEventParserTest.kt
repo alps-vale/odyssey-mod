@@ -56,6 +56,11 @@ class GuildEventParserTest {
         assertEquals(false, actors.isDeparture(origin, packet("River Stone's real name is Carol"), kick, "Bob", "Alice"))
         assertEquals(false, actors.isDeparture(origin, packet("Alice"), kick, "Bob", "Alice"))
         assertEquals(false, actors.isDeparture(origin, packet("Bob's real name is Alice"), kick, "Bob", "Alice"))
+        val borrowed = Component.literal("Bob has kicked ")
+            .append(Component.literal("Alice").withStyle { it.withHoverEvent(HoverEvent.ShowText(Component.literal("Alice's real name is Carol"))) })
+        assertEquals(false, actors.isDeparture(origin, borrowed, GuildEvent.MemberKicked("Bob", "Alice"), "Bob", "Alice"))
+        assertEquals(true, actors.isDeparture(origin, borrowed, GuildEvent.MemberKicked("Bob", "Alice"), "Bob", "Carol"))
+        assertEquals(true, actors.isDeparture(origin, Component.literal("Bob has kicked Alice"), GuildEvent.MemberKicked("Bob", "Alice"), "Bob", "Alice"))
     }
 
     @Test
