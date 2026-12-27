@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.20
+
+- Updates need nothing from you anymore. Odyssey downloads them while you play, installs them when you quit, and tells you once when you're on the new version.
+- An update that was cut off, for example because your computer turned off, now finishes by itself.
+- If an update can't be installed in your setup, Odyssey tells you why.
+- On 0.3.17 or older? Click **Download** one last time, wait for the ready message, then restart Minecraft.
+
 ## 0.3.19
 
 - Keep guild chat in order when an item preview is slow. If the picture takes too long, the text and item label go through without it.

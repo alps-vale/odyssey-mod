@@ -52,6 +52,24 @@ public final class UpdateApplier {
         }
     }
 
+    public static int countInterruption(Path target) throws IOException {
+        var directory = directory(target);
+        validatePaths(target, directory);
+        try (var channel = FileChannel.open(directory.resolve("lock"), StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE); var lock = channel.tryLock()) {
+            if (lock == null) throw new IOException("Another updater owns this transaction");
+            Path pending = directory.resolve("pending.properties");
+            var journal = load(pending);
+            String previous = journal.getProperty("interruptions", "0");
+            int count = previous.matches("[0-9]{1,4}") ? Integer.parseInt(previous) + 1 : 1;
+            journal.setProperty("interruptions", Integer.toString(count));
+            var output = new java.io.ByteArrayOutputStream();
+            journal.store(output, "Odyssey pending update");
+            atomicWrite(pending, output.toByteArray());
+            return count;
+        }
+    }
+
     public static void apply(Path target, java.security.PublicKey key) throws Exception {
         apply(target, key, null);
     }

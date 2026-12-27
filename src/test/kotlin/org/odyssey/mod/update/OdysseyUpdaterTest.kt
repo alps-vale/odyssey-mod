@@ -22,14 +22,60 @@ import kotlin.test.assertTrue
 class OdysseyUpdaterTest {
     @TempDir lateinit var root: Path
 
-    @Test fun `a compatible update downloads by default and gives one ready notice`() = session { s ->
+    @Test fun `a compatible update downloads by default without interrupting the player`() = session { s ->
         s.updater.start()
         s.drain()
         assertEquals(listOf("0.3.4"), s.files.downloads)
-        assertTrue("0.3.4" in s.notices.single().text)
+        assertTrue("0.3.4" in s.updater.status.text)
+        assertEquals(UpdateNotice.Action.AskFirst, s.updater.status.action)
         s.poll()
         assertEquals(1, s.files.downloads.size)
-        assertEquals(1, s.notices.size)
+        assertTrue(s.notices.isEmpty())
+    }
+
+    @Test fun `the only message after an update says which version is running`() = session { s ->
+        s.files.installed = "0.3.3"
+        s.files.release = release("0.3.3")
+        s.updater.start()
+        s.drain()
+        s.poll()
+        assertEquals(UpdateNotice("Updated to v0.3.3.", UpdateNotice.Action.Notes("0.3.3")), s.notices.single())
+    }
+
+    @Test fun `an interrupted automatic update finishes by itself on the next start`() = session { s ->
+        s.files.pendingRelease = release("0.3.4")
+        s.updater.start()
+        s.drain()
+        assertEquals(listOf("0.3.4"), s.files.downloads)
+        assertEquals(1, s.files.interruptions)
+        s.poll()
+        assertEquals(1, s.files.downloads.size)
+        assertTrue(s.notices.isEmpty())
+        s.updater.setAutomatic(false)
+        assertEquals(listOf("txn-0.3.4"), s.files.cancelled)
+    }
+
+    @Test fun `an update found locked at startup resumes at the next check`() = session { s ->
+        s.files.pendingRelease = release("0.3.4")
+        s.files.locked = true
+        s.updater.start()
+        s.drain()
+        assertTrue(s.files.downloads.isEmpty())
+        s.files.locked = false
+        s.poll()
+        assertEquals(listOf("0.3.4"), s.files.downloads)
+        assertTrue(s.notices.isEmpty())
+    }
+
+    @Test fun `an update that keeps failing is explained once and still retried`() = session { s ->
+        s.files.pendingRelease = release("0.3.4")
+        s.files.interruptions = 2
+        s.updater.start()
+        s.drain()
+        s.poll()
+        assertEquals(UpdateNotice.Action.Releases, s.notices.single().action)
+        assertTrue(s.notices.single().warning)
+        assertEquals(listOf("0.3.4"), s.files.downloads)
     }
 
     @Test fun `checks and installs default on and preserve earlier preferences`() {
@@ -122,7 +168,7 @@ class OdysseyUpdaterTest {
         assertTrue(s.files.downloads.isEmpty())
     }
 
-    @Test fun `a pending update is retried only after explicit approval`() = session { s ->
+    @Test fun `a pending update waits for approval when automatic updates are off`() = session(automatic = false) { s ->
         s.files.pendingRelease = release("0.3.4")
         s.updater.start()
         s.drain()
@@ -213,7 +259,8 @@ class OdysseyUpdaterTest {
         assertTrue(s.notices.isEmpty())
         s.files.release = release("0.3.5")
         s.poll()
-        assertEquals(UpdateNotice.Action.AskFirst, s.notices.single().action)
+        assertTrue(s.notices.isEmpty())
+        assertEquals(UpdateNotice.Action.AskFirst, s.updater.status.action)
         s.updater.check()
         s.drain()
         assertTrue(s.notices.all { it == s.updater.status })
@@ -345,8 +392,12 @@ class OdysseyUpdaterTest {
             if (unavailable) throw IOException("Fixture release host unavailable")
             return release
         }
-        override fun pending() = pendingRelease
-        override fun consumeInstalledVersion(): String? = null
+        var locked = false
+        var interruptions = 0
+        var installed: String? = null
+        override fun countInterruption() = ++interruptions
+        override fun pending() = if (locked) throw IOException("Fixture helper holds the lock") else pendingRelease
+        override fun consumeInstalledVersion() = installed.also { installed = null }
         override fun missing(release: VerifiedUpdate) = incompatible
         override fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String? {
             beforeCommit()
