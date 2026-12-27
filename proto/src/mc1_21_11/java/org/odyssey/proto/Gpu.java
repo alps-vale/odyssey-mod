@@ -88,7 +88,7 @@ public final class Gpu {
     }
 
     public static int kind(RenderPipeline pipeline) {
-        Ui.hooked = true;
+        Ui.hooked |= pipeline != null;
         if (pipeline == GLYPHS) return LAYERS.length;
         for (int i = 0; i < LAYERS.length; i++) if (pipeline == LAYERS[i]) return i;
         return -1;

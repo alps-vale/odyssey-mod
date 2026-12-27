@@ -28,7 +28,7 @@ public final class Rig implements ClientModInitializer {
             try {
                 until("world", 200, () -> mc.level != null && mc.player != null && !Game.loading());
                 Thread.sleep(4000);
-                say("backend " + Game.backend());
+                say("backend " + call(Game::backend));
                 if (script.isEmpty()) {
                     call(() -> open());
                     return;
@@ -41,7 +41,7 @@ public final class Rig implements ClientModInitializer {
             } catch (Throwable failure) {
                 LOG.error("[proto] FAILED", failure);
             }
-            Ui.frozen = -1;
+            Ui.thaw();
             mc.execute(mc::stop);
         });
     }
@@ -103,9 +103,9 @@ public final class Rig implements ClientModInitializer {
     private void chat() throws Exception {
         call(() -> Game.show(null));
         chatLine();
-        Ui.frozen = 100;
+        Ui.freeze(100);
         for (int i = 0; i < 60; i++) frame(100 + i / 30f, "chat-%03d.png".formatted(i));
-        Ui.frozen = -1;
+        Ui.thaw();
         say("chat uploads=" + Ui.uploads + " failed=" + Ui.failed);
     }
 
@@ -123,7 +123,7 @@ public final class Rig implements ClientModInitializer {
     }
 
     private void clipOpen() throws Exception {
-        Ui.frozen = 200;
+        Ui.freeze(200);
         call(this::open);
         for (int i = 0; i < 45; i++) frame(200 + i / 30f, "open-%03d.png".formatted(i));
     }
@@ -131,18 +131,18 @@ public final class Rig implements ClientModInitializer {
     private void clipToggle() throws Exception {
         call(() -> flip(0));
         int shot = 0;
-        for (int i = 1; i <= 4; i++) frame(Ui.frozen + 1 / 30f, "toggle-%03d.png".formatted(shot++));
-        frame(Ui.frozen, "interrupt-before.png");
+        for (int i = 1; i <= 2; i++) frame(Ui.now() + 1 / 30f, "toggle-%03d.png".formatted(shot++));
+        frame(Ui.now(), "interrupt-before.png");
         call(() -> flip(0));
-        frame(Ui.frozen, "interrupt-after.png");
-        for (int i = 0; i < 26; i++) frame(Ui.frozen + 1 / 30f, "toggle-%03d.png".formatted(shot++));
+        frame(Ui.now(), "interrupt-after.png");
+        for (int i = 0; i < 26; i++) frame(Ui.now() + 1 / 30f, "toggle-%03d.png".formatted(shot++));
         for (int row = 0; row < 3; row++) {
             int target = row;
             call(() -> flip(target));
-            for (int i = 0; i < 6; i++) frame(Ui.frozen + 1 / 30f, "toggle-%03d.png".formatted(shot++));
+            for (int i = 0; i < 6; i++) frame(Ui.now() + 1 / 30f, "toggle-%03d.png".formatted(shot++));
         }
-        for (int i = 0; i < 20; i++) frame(Ui.frozen + 1 / 30f, "toggle-%03d.png".formatted(shot++));
-        Ui.frozen = -1;
+        for (int i = 0; i < 20; i++) frame(Ui.now() + 1 / 30f, "toggle-%03d.png".formatted(shot++));
+        Ui.thaw();
     }
 
     private Void flip(int row) {
@@ -210,7 +210,7 @@ public final class Rig implements ClientModInitializer {
 
     private void frame(float time, String name) throws Exception {
         long before = call(() -> {
-            Ui.frozen = time;
+            Ui.freeze(time);
             return Ui.uploads;
         });
         until("frame", 5, () -> Ui.uploads >= before + 3);

@@ -5,18 +5,26 @@ import java.nio.ByteOrder;
 import org.odyssey.proto.rig.Probe;
 
 public final class Ui {
-    private static final long START = System.nanoTime();
+    private static long start = System.nanoTime();
     private static final ByteBuffer FRAME = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder());
     public static final Quads QUADS = new Quads();
     public static boolean dirty, hooked, failed;
-    public static float frozen = -1;
+    private static float frozen = -1;
     private static boolean uploaded, checked;
     public static long uploads, frameBytes, quadBytes, draws;
 
     private Ui() {}
 
     public static float now() {
-        return frozen >= 0 ? frozen : (System.nanoTime() - START) * 1e-9f;
+        return frozen >= 0 ? frozen : (System.nanoTime() - start) * 1e-9f;
+    }
+
+    public static void freeze(float time) { frozen = time; }
+
+    public static void thaw() {
+        if (frozen < 0) return;
+        start = System.nanoTime() - (long) (frozen * 1e9);
+        frozen = -1;
     }
 
     public static boolean ready() {

@@ -120,7 +120,7 @@ public final class Demo {
         split = quads.count;
         quads.add(Quads.FILL, x0 + 272 * s, y0 + 17 * s, 14 * s, 10 * s, 0xFFFF5470).radius(5 * s)
             .motion(Motion.BOUNCE, opened + .5f, .6f, 0, 0).grow(-14 * s, -10 * s);
-        text("7", x0 + 277 * s, y0 + 18 * s, 1, INK, 5);
+        text("7", x0 + 277 * s, y0 + 18 * s, 1, INK, 10);
     }
 
     private void enter(Quads quad, int step) {
