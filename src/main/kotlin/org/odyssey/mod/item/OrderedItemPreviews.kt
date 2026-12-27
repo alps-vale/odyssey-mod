@@ -6,7 +6,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
 internal class OrderedItemPreviews(
-    private val deadline: Executor = CompletableFuture.delayedExecutor(100, TimeUnit.MILLISECONDS),
+    private val deadline: Executor = CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS),
 ) {
     private class Entry(val fallback: List<ItemShare>, val complete: (List<ItemShare>) -> Unit)
 
