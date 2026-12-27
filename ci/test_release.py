@@ -66,11 +66,12 @@ class ReleaseValidationTests(unittest.TestCase):
     def _found(self, artifacts: list[dict], runs: dict[int, dict], jobs: dict[int, list[dict]]):
         def gh(_, path: str) -> str:
             if "/artifacts?" in path:
+                self.assertIn("name=odyssey-1.2.3-abc&", path)
                 return json.dumps({"artifacts": artifacts})
             run = int(path.split("/runs/")[1].split("/")[0])
             return json.dumps({"jobs": jobs[run]} if "/jobs" in path else {"id": run, **runs[run]})
         with patch.object(release, "_gh", side_effect=gh):
-            return release.tested_build("team/mod", "abc")
+            return release.tested_build("team/mod", "1.2.3", "abc")
 
     def test_a_release_takes_only_a_build_of_ours_whose_checks_passed(self) -> None:
         ours = {"head_repository": {"id": 1}, "repository": {"id": 1}, "event": "pull_request",

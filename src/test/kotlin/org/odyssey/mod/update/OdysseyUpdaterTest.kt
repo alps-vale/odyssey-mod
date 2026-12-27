@@ -61,11 +61,23 @@ class OdysseyUpdaterTest {
         s.files.release = release("0.3.5")
         s.poll()
         assertEquals(listOf("0.3.4", "0.3.5"), s.files.downloads)
-        assertEquals(listOf("txn-0.3.4"), s.files.cancelled)
+        assertEquals(listOf("txn-0.3.4"), s.files.replaced)
+        assertTrue(s.files.cancelled.isEmpty())
         assertTrue("0.3.5" in s.updater.status.text)
         s.poll()
         assertEquals(2, s.files.downloads.size)
         assertTrue(s.notices.isEmpty())
+    }
+
+    @Test fun `a replacement that cannot be fetched keeps the waiting update`() = session { s ->
+        s.updater.start()
+        s.drain()
+        s.files.release = release("0.3.5")
+        s.files.beforeCommit = { throw IOException("Fixture connection lost") }
+        s.poll()
+        s.updater.setAutomatic(false)
+        assertEquals(listOf("0.3.4"), s.files.downloads)
+        assertEquals(listOf("txn-0.3.4"), s.files.cancelled, "The first update was still the one waiting")
     }
 
     @Test fun `an update the player asked for is never swapped`() = session { s ->
@@ -441,10 +453,12 @@ class OdysseyUpdaterTest {
         override fun pending() = if (locked) throw IOException("Fixture helper holds the lock") else pendingRelease
         override fun consumeInstalledVersion() = installed.also { installed = null }
         override fun missing(release: VerifiedUpdate) = incompatible
-        override fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String? {
+        val replaced = mutableListOf<String>()
+        override fun download(release: VerifiedUpdate, background: Boolean, replaces: String?, canCommit: () -> Boolean): String? {
             beforeCommit()
             if (!canCommit()) return null
             downloads.add(release.manifest.version())
+            replaces?.let(replaced::add)
             afterCommit()
             return "txn-${release.manifest.version()}"
         }

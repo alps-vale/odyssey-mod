@@ -18,7 +18,7 @@ internal interface UpdateFiles {
     fun consumeInstalledVersion(): String?
     fun missing(release: VerifiedUpdate): String?
     /** Returns the transaction owned by the launched helper, or null on cancellation. */
-    fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String?
+    fun download(release: VerifiedUpdate, background: Boolean, replaces: String? = null, canCommit: () -> Boolean): String?
     fun cancel(transaction: String)
     fun countInterruption(): Int
 }
@@ -66,10 +66,13 @@ internal class FabricUpdateFiles : UpdateFiles {
         loader.allMods.associate { it.metadata.id to it.metadata.version.friendlyString } +
             ("java" to Runtime.version().feature().toString()))
 
-    override fun download(release: VerifiedUpdate, background: Boolean, canCommit: () -> Boolean): String? {
+    override fun download(release: VerifiedUpdate, background: Boolean, replaces: String?, canCommit: () -> Boolean): String? {
         val jar = requireNotNull(target) { "This instance needs a manual update." }
         val pending = pending()
-        if (pending == null) {
+        if (pending != null && replaces != null) {
+            if (!UpdateStager.replace(jar, replaces, release.manifest, release.bytes, release.signature, transport,
+                    { UpdateCompatibility.verifyMetadata(it, release.manifest) }, canCommit)) return null
+        } else if (pending == null) {
             if (!UpdateStager.stage(jar, release.manifest, release.bytes, release.signature, transport,
                     { UpdateCompatibility.verifyMetadata(it, release.manifest) }, canCommit)) return null
         } else require(pending.manifest == release.manifest && pending.bytes.contentEquals(release.bytes) &&

@@ -320,6 +320,53 @@ class UpdateApplierTest {
         }
     }
 
+    @Test void aReplacementTakesOverOnlyOnceItIsCompleteAndVerified() throws Exception {
+        byte[] waiting = Files.readAllBytes(directory.resolve("pending.jar"));
+        String first = UpdateApplier.load(directory.resolve("pending.properties")).getProperty("transactionId");
+        var signed = UpdateManifest.verify(manifest, signature, key.getPublic());
+        var served = new java.util.concurrent.atomic.AtomicReference<>(Arrays.copyOf(waiting, waiting.length - 1));
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/jar", exchange -> {
+            exchange.sendResponseHeaders(200, served.get().length);
+            try (var output = exchange.getResponseBody()) { output.write(served.get()); }
+        });
+        server.start();
+        try {
+            URI uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/jar");
+            var local = new UpdateManifest(signed.version(), uri, signed.size(), signed.sha256(),
+                    signed.metadataSha256(), signed.requirements());
+            var transport = new UpdateTransport(HttpClient.newHttpClient(), uri::equals, Duration.ofSeconds(10));
+            for (byte[] broken : new byte[][]{Arrays.copyOf(waiting, waiting.length - 1), new byte[waiting.length]}) {
+                served.set(broken);
+                assertThrows(IOException.class, () -> UpdateStager.replace(target, first, local, manifest, signature,
+                        transport, jar -> {}, () -> true));
+                assertStillWaiting(first, waiting);
+            }
+            served.set(waiting);
+            assertFalse(UpdateStager.replace(target, first, local, manifest, signature, transport, jar -> {}, () -> false));
+            assertFalse(UpdateStager.replace(target, UUID.randomUUID().toString(), local, manifest, signature,
+                    transport, jar -> {}, () -> true));
+            assertStillWaiting(first, waiting);
+
+            assertTrue(UpdateStager.replace(target, first, local, manifest, signature, transport, jar -> {}, () -> true));
+            String second = UpdateApplier.load(directory.resolve("pending.properties")).getProperty("transactionId");
+            assertNotEquals(first, second);
+            assertThrows(IOException.class, () -> UpdateApplier.apply(target, key.getPublic(), first));
+            UpdateApplier.apply(target, key.getPublic(), second);
+            assertEquals(signed.sha256(), UpdateManifest.digest(target));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private void assertStillWaiting(String transaction, byte[] jar) throws Exception {
+        assertEquals(transaction, UpdateApplier.load(directory.resolve("pending.properties")).getProperty("transactionId"));
+        assertArrayEquals(jar, Files.readAllBytes(directory.resolve("pending.jar")));
+        try (var files = Files.list(directory)) {
+            assertTrue(files.noneMatch(file -> file.getFileName().toString().startsWith("next-")));
+        }
+    }
+
     @Test void anUpdateInterruptedWithItsHelperInstallsAfterTheNextGame() throws Exception {
         Process parent = startParent();
         Process helper = helper(fixtureHelper(), parent);

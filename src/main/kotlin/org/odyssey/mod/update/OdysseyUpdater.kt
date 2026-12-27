@@ -103,8 +103,8 @@ internal class OdysseyUpdater(
         return false
     }
 
-    private fun stage(release: VerifiedUpdate, background: Boolean) {
-        val transaction = files.download(release, background) { !closed && (!background || shouldInstall) } ?: return
+    private fun stage(release: VerifiedUpdate, background: Boolean, replaces: String? = null) {
+        val transaction = files.download(release, background, replaces) { !closed && (!background || shouldInstall) } ?: return
         synchronized(scheduling) {
             if (background) automaticTransaction = transaction
             readyVersion = release.manifest.version()
@@ -200,13 +200,9 @@ internal class OdysseyUpdater(
 
     private fun replaceWaitingUpdate(fresh: Boolean) {
         val release = files.latest(fresh) ?: return
+        val waiting = synchronized(scheduling) { automaticTransaction } ?: return
         if (!UpdateCompatibility.newer(release.manifest.version(), readyVersion ?: return) || files.missing(release) != null) return
-        synchronized(scheduling) {
-            files.cancel(automaticTransaction ?: return)
-            automaticTransaction = null
-            readyVersion = null
-        }
-        stage(release, background = true)
+        stage(release, background = true, replaces = waiting)
     }
 
     private fun reportMissing(release: VerifiedUpdate, manual: Boolean): Boolean {

@@ -91,8 +91,8 @@ def passed(jobs: list[dict[str, Any]]) -> bool | None:
     return True if all(job["conclusion"] for job in needed) else None
 
 
-def tested_build(repository: str, tree: str) -> tuple[int, bool | None] | None:
-    found = json.loads(_gh("api", f"repos/{repository}/actions/artifacts?name=odyssey-{tree}&per_page=20"))["artifacts"]
+def tested_build(repository: str, version: str, tree: str) -> tuple[int, bool | None] | None:
+    found = json.loads(_gh("api", f"repos/{repository}/actions/artifacts?name=odyssey-{version}-{tree}&per_page=20"))["artifacts"]
     waiting = None
     for artifact in found:
         run = json.loads(_gh("api", f"repos/{repository}/actions/runs/{artifact['workflow_run']['id']}"))
@@ -110,11 +110,11 @@ def tested_build(repository: str, tree: str) -> tuple[int, bool | None] | None:
 def fetch_tested_build(repository: str, tree: str, version: str, output: Path, patience: float) -> None:
     deadline = time.monotonic() + patience
     while True:
-        build = tested_build(repository, tree)
+        build = tested_build(repository, version, tree)
         if build and build[1]:
             break
         if time.monotonic() >= deadline:
-            raise ReleaseError(f"No tested build of tree {tree}: " + ("its checks failed." if build and build[1] is False
+            raise ReleaseError(f"No tested build of {version} from tree {tree}: " + ("its checks failed." if build and build[1] is False
                                                                      else "its checks have not finished."))
         time.sleep(3)
     archive = subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{build[0]}/zip"], check=True,
@@ -138,13 +138,16 @@ def cut(repository: str) -> None:
     _git("tag", "--annotate", tag, "--message", notes)
     _git("push", "--quiet", "origin", tag)
     print(f"{tag} pushed")
-    manifest = f"https://github.com/{repository}/releases/latest/download/update.manifest"
+    releases = f"https://github.com/{repository}/releases"
     while time.monotonic() - started < 600:
         time.sleep(2)
         try:
-            if f"\nversion={version}\n" in "\n" + _download(manifest).decode():
-                print(f"players can update to {tag} after {time.monotonic() - started:.0f} s")
-                return
+            if "-" in version:
+                _download(f"{releases}/download/{tag}/{JAR_NAME}")
+            elif f"\nversion={version}\n" not in "\n" + _download(f"{releases}/latest/download/update.manifest").decode():
+                continue
+            print(f"{tag} is out after {time.monotonic() - started:.0f} s")
+            return
         except (OSError, ReleaseError):
             continue
     raise ReleaseError(f"{tag} did not appear within 10 minutes; see its workflow run.")
