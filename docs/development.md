@@ -232,8 +232,9 @@ unshare --user --map-current-user --net python3 ci/handoff/prove.py "$old" "$wor
 The proof uses each released client's verifier, compatibility checks, stager
 and applier with an in-memory test key. It checks full downloads and retries
 after a cut at halfway. It then checks a single installation notice, verifies
-the next signed release from disk and runs the new installer on exit. This
-does not exercise the production signing step or GitHub delivery.
+the next signed release from disk and starts the new installer, which has to
+wait until the game has quit. This does not exercise the production signing
+step or GitHub delivery.
 
 ### What players see
 
