@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,6 +15,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import last_release as last
 import release
 import update_manifest
 
@@ -274,6 +278,70 @@ class ReleaseValidationTests(unittest.TestCase):
                 {"Authorization": "Bearer fixture-only-runner-token"})
         with patch.dict(release.os.environ, {"ACTIONS_ID_TOKEN_REQUEST_URL": "https://attacker.invalid"}):
             with self.assertRaises(release.ReleaseError): release._oidc_token()
+
+
+class LastReleaseTests(unittest.TestCase):
+    def test_only_a_new_stable_version_and_a_pinned_public_asset(self):
+        for version in ("0.1.0", "0.3.21", "0.4.0", "0.5.0-rc", "0.5.01", "v0.5.0"):
+            with self.subTest(version=version), self.assertRaises(release.ReleaseError):
+                last.location("example/game", version, "1" * 64, ["v0.4.0", "v0.5.0-beta"])
+        with self.assertRaises(release.ReleaseError):
+            last.location("example/game/other", "0.5.0", "1" * 64, [])
+
+    def test_repack_changes_only_the_dependency_and_adds_one_class(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            base = last.location("example/game", "1.2.3", "1" * 64, [])
+            jar = folder / last.SOURCE
+            deps = {"fabric-api": "*", "fabricloader": ">=0.18.4", "minecraft": "1.21.11", "java": ">=21"}
+            meta = {"id": "odyssey", "version": "1.2.3", "environment": "client", "depends": deps,
+                    "entrypoints": {"client": ["longhall.game.Mod"]}, "mixins": ["odyssey.mixins.json"]}
+            raw = json.dumps(meta).encode()
+            with zipfile.ZipFile(jar, "w") as archive:
+                archive.writestr("fabric.mod.json", raw)
+                archive.writestr("odyssey.mixins.json", "{}")
+                for name in ("Brand", "game/Mod", "net/Update", "net/Install"):
+                    archive.writestr(f"longhall/{name}.class", b"fixture")
+            digest = release.sha256_file(jar)
+            manifest = folder / last.MANIFEST
+            fields = dict(format=1, version="1.2.3", url=f"{base}/download/v1.2.3/{jar.name}",
+                          sha256=digest, metadataSha256=hashlib.sha256(raw).hexdigest(), size=jar.stat().st_size)
+            fields.update({f"requires.{k}": v for k, v in deps.items()})
+            manifest.write_text("".join(f"{k}={v}\n" for k, v in fields.items()))
+            key = subprocess.check_output(["openssl", "genpkey", "-algorithm", "Ed25519"])
+            public = subprocess.check_output(["openssl", "pkey", "-pubout", "-outform", "DER"], input=key)
+            signature = subprocess.check_output(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", "/dev/stdin",
+                                                 "-in", manifest], input=key)
+            (folder / (last.MANIFEST + ".sig")).write_bytes(signature)
+
+            def listing(key):
+                return "".join(f'public static final java.lang.String {k} = "{v}";\n' for k, v in
+                               dict(ID="odyssey", VERSION="1.2.3", RELEASES=base, UPDATE_KEY=key).items())
+
+            with patch.object(last.subprocess, "check_output", return_value=listing("")):
+                with self.assertRaises(release.ReleaseError):
+                    last.verify_source(folder, base, "1.2.3", digest)
+            first, second = folder / "first", folder / "second"
+            with patch.object(last.subprocess, "check_output", return_value=listing(base64.b64encode(public).decode())):
+                for address, pin in [(base, "0" * 64), (base + "-other", digest)]:
+                    with self.assertRaises(release.ReleaseError):
+                        last.verify_source(folder, address, "1.2.3", pin)
+                for out in first, second:
+                    last.repack(folder, base, "1.2.3", digest, out)
+                manifest.write_bytes(manifest.read_bytes() + b"\n")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    last.verify_source(folder, base, "1.2.3", digest)
+            self.assertEqual((first / release.JAR_NAME).read_bytes(), (second / release.JAR_NAME).read_bytes())
+            with zipfile.ZipFile(jar) as source, zipfile.ZipFile(first / release.JAR_NAME) as result:
+                self.assertEqual(set(result.namelist()), set(source.namelist()) | {release.ENTRYPOINT_CLASS})
+                for name in set(source.namelist()) - {"fabric.mod.json"}:
+                    self.assertEqual(result.read(name), source.read(name))
+                deps[last.KOTLIN] = ">=1.13.13+kotlin.2.4.10"
+                self.assertEqual(json.loads(result.read("fabric.mod.json")), meta)
+                self.assertTrue(result.read(release.ENTRYPOINT_CLASS).startswith(bytes.fromhex("cafebabe")))
+            legacy = dict(line.split("=", 1) for line in (first / "update.manifest").read_text().splitlines())
+            self.assertEqual(legacy["sha256"], release.sha256_file(first / release.JAR_NAME))
+            self.assertEqual({k[9:]: v for k, v in legacy.items() if k.startswith("requires.")}, deps)
 
 
 if __name__ == "__main__":
