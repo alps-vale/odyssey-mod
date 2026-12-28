@@ -199,3 +199,56 @@ Repository Actions secrets:
 Stable releases include `update.manifest` and `update.manifest.sig` for the updater.
 The private key is used only in the signing step. Keep the key stable; changing the
 pinned public key needs a manual client update or a separate key migration.
+
+## The last release for the old updater
+
+First publish the new mod for Minecraft 1.21.11 in its own public repository.
+Its stable version must be higher than every stable tag here. Check the source
+and take the SHA-256 of the original `odyssey-1.21.11.jar` from the reviewed build.
+The source JAR must already contain the new release address and verification
+key. The workflow verifies its signed manifest with that key. The independent
+hash pin identifies the build we trust.
+
+In **Odyssey CI and release**, choose **Run workflow** on `main`. Enter the
+source as `owner/repository`, the version without `v` and the lowercase SHA-256.
+This publishes a new latest release here. It adds the Kotlin dependency and
+an empty class required by old clients. Fabric still starts the new mod.
+The existing signing step signs the old updater's manifest. Only the new
+repository announces the release. Future updates come straight from there.
+
+### Offline rehearsal
+
+Keep the three public assets for each of two successive new releases in
+separate folders. Each holds `odyssey-1.21.11.jar`, `update-1.21.11.manifest` and
+`update-1.21.11.manifest.sig`. Put the old releases' `odyssey-mod.jar` files in
+one folder as `0.3.14.jar` and `0.3.17.jar` through `0.3.21.jar`. Run `mise run ci`
+once to build the test libraries. Use Java 21, OpenSSL 3 and Gson 2.13.2.
+
+```sh
+python3 ci/last_release.py "$source_repo" "$version" "$sha256" --local "$first" --output "$work/bridge"
+unshare --user --map-current-user --net python3 ci/handoff/prove.py "$old" "$work/bridge" "$next" "$gson"
+```
+
+The proof uses each released client's verifier, compatibility checks, stager
+and applier with an in-memory test key. It checks full downloads and retries
+after a cut at halfway. It then checks a single installation notice, verifies
+the next signed release from disk and runs the new installer on exit. This
+does not exercise the production signing step or GitHub delivery.
+
+### What players see
+
+0.3.14 and 0.3.17 offer **Download**. From 0.3.18 the default is to install
+on quit. Disabled checks, manual approval, rollback, missing dependencies or
+an installation outside the mods folder can require action. On 0.3.18, a
+helper killed by the launcher or blocked from replacing the JAR for all 30
+attempts leaves a pending update. The next launch offers **Try again?**
+and checks no newer version until that transaction is resolved. If retries
+keep failing, close the game and replace the old JAR manually.
+
+The new mod shows “Odyssey updated to X.Y.Z.” once when the installed version
+and hash match. It consumes `mods/.odyssey-update/installed.txt`. The previous
+JAR, hash, helper, log, lock and signed manifest stay in that directory for
+rollback. The old settings and update cache stay in `config/odyssey/`.
+The new mod imports supported preferences into `config/odyssey.json` on first use
+and stages later updates in `mods/.odyssey-updates/`. Fabric Language Kotlin
+stays installed. Other mods may still need it.

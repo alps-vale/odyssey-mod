@@ -1,6 +1,20 @@
 name: Odyssey CI and release
 
 on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Public source repository (owner/repository)
+        type: string
+        required: true
+      version:
+        description: Final stable version (X.Y.Z)
+        type: string
+        required: true
+      sha256:
+        description: SHA-256 of the public odyssey-1.21.11.jar
+        type: string
+        required: true
   pull_request:
     branches: [main]
   push:
@@ -16,12 +30,12 @@ env:
 
 # Superseded PR/main checks can stop; a tagged release must finish publishing.
 concurrency:
-  group: odyssey-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: odyssey-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
-    if: "!startsWith(github.ref, 'refs/tags/')"
+    if: "github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/')"
     name: build (ubuntu-24.04)
     runs-on: ubuntu-24.04
     outputs:
@@ -228,7 +242,9 @@ jobs:
       - run: mise run test-native
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -239,27 +255,48 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Prepare the final update from the pinned public release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SOURCE: ${{ inputs.source }}
+          VERSION: ${{ inputs.version }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          PATH="$JAVA_HOME_21_X64/bin:$PATH" python3 ci/last_release.py -- "$SOURCE" "$VERSION" "$SHA256"
+
       - name: Fetch the build that passed for this exact source
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           python3 ci/release.py tested-build --repository "$GITHUB_REPOSITORY" --tag "$TAG" --output release-artifact
 
+      - name: Describe a stable build of this repository
+        if: github.event_name == 'push' && !contains(github.ref_name, '-')
+        run: python3 ci/update_manifest.py --jar release-artifact/odyssey-mod.jar --tag "$TAG" --output release-artifact/update.manifest
+
       - name: Sign stable update manifest
         if: "!contains(github.ref_name, '-')"
         env:
-          TAG: ${{ github.ref_name }}
           ODYSSEY_UPDATE_SIGNING_KEY: ${{ secrets.ODYSSEY_UPDATE_SIGNING_KEY }}
         run: |
-          python3 ci/update_manifest.py --jar release-artifact/odyssey-mod.jar --tag "$TAG" --output release-artifact/update.manifest
           "$JAVA_HOME_21_X64/bin/java" ci/ReleaseSigner.java release-artifact/update.manifest src/main/resources/odyssey-update.pub
 
-      - name: Create release and upload the same runnable JAR
+      - name: Publish the final update for existing installations
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          gh release create "$TAG" release-artifact/{odyssey-mod.jar,update.manifest,update.manifest.sig} \
+            --target "$GITHUB_SHA" --latest --title "Odyssey $TAG" \
+            --notes "For Minecraft 1.21.11. Future versions come from https://github.com/$SOURCE/releases."
+
+      - name: Create release and upload the same runnable JAR
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           assets=(release-artifact/odyssey-mod.jar)
           kind=(--prerelease --latest=false)
@@ -283,6 +320,7 @@ jobs:
           fi
 
   announce:
+    if: github.event_name == 'push'
     needs: publish
     runs-on: ubuntu-24.04
     permissions:
