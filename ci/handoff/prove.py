@@ -50,7 +50,7 @@ def main():
             version, mode = case
             game = root / f"{version}-{mode}"
             game.mkdir()
-            subprocess.run(["java", "-Xmx256m", "-ea", "-cp", classpath(jars[version]), "longhall.net.Handoff", jars[version],
+            subprocess.run(["java", "-Xmx256m", "-ea", "-cp", classpath(jars[version]), "odyssey.net.Handoff", jars[version],
                             args.bridge.resolve(), args.next.resolve(), version, mode], cwd=game, check=True, timeout=30)
             deadline = time.monotonic() + 10
             while (game / "odyssey-mod.jar").read_bytes() != expected:
