@@ -1,5 +1,6 @@
 """Run both updaters on previously downloaded JARs with networking disabled."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -45,18 +46,22 @@ def main():
 
         subprocess.run(["javac", "-proc:none", "-cp", classpath(jars["0.3.21"]), "-d", root,
                         *Path(__file__).parent.glob("*.java")], check=True)
-        for version, jar in jars.items():
-            for mode in ("full", "cut"):
-                game = root / f"{version}-{mode}"
-                game.mkdir()
-                subprocess.run(["java", "-ea", "-cp", classpath(jar), "longhall.net.Handoff", jar,
-                                args.bridge.resolve(), args.next.resolve(), version, mode], cwd=game, check=True, timeout=30)
-                deadline = time.monotonic() + 10
-                while (game / "odyssey-mod.jar").read_bytes() != expected:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("Next install did not complete after exit")
-                    time.sleep(0.05)
-                print(version, mode, "passed", flush=True)
+        def prove(case):
+            version, mode = case
+            game = root / f"{version}-{mode}"
+            game.mkdir()
+            subprocess.run(["java", "-Xmx256m", "-ea", "-cp", classpath(jars[version]), "longhall.net.Handoff", jars[version],
+                            args.bridge.resolve(), args.next.resolve(), version, mode], cwd=game, check=True, timeout=30)
+            deadline = time.monotonic() + 10
+            while (game / "odyssey-mod.jar").read_bytes() != expected:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Next install did not complete after exit")
+                time.sleep(0.05)
+            return f"{version} {mode} passed"
+
+        with ThreadPoolExecutor(4) as pool:
+            for result in pool.map(prove, [(version, mode) for version in jars for mode in ("full", "cut")]):
+                print(result, flush=True)
 
 
 if __name__ == "__main__":

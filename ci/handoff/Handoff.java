@@ -52,12 +52,18 @@ public final class Handoff {
         assert Files.mismatch(old, directory.resolve("previous.jar")) == -1;
 
         var updater = new Update(target, "1.21.11", Brand.RELEASES, Brand.UPDATE_KEY, Handoff::compatible);
-        assert updater.installed() && !updater.installed();
+        assert (Brand.NAME + " updated to " + Brand.VERSION + ".").equals(updater.notice(Brand.VERSION));
+        assert updater.notice(Brand.VERSION) == null;
         var release = updater.signed(Files.readAllBytes(next.resolve("update-1.21.11.manifest")),
             Files.readAllBytes(next.resolve("update-1.21.11.manifest.sig")));
         assert checks.newer(release.version(), Brand.VERSION);
         Path folder = Files.createDirectories(target.resolveSibling("." + Brand.ID + "-updates"));
         Files.copy(next.resolve("odyssey-1.21.11.jar"), folder.resolve(release.hash() + ".part"));
-        updater.prepare(release).inheritIO().start();
+        var prepared = updater.prepare(release);
+        prepared.helper().inheritIO();
+        var playing = updater.playing();
+        prepared.start();
+        Thread.sleep(1500);
+        assert playing.isOpen() && Files.mismatch(target, bridge.resolve("odyssey-mod.jar")) == -1;
     }
 }
