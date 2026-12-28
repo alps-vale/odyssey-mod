@@ -295,13 +295,13 @@ class LastReleaseTests(unittest.TestCase):
             jar = folder / last.SOURCE
             deps = {"fabric-api": "*", "fabricloader": ">=0.18.4", "minecraft": "1.21.11", "java": ">=21"}
             meta = {"id": "odyssey", "version": "1.2.3", "environment": "client", "depends": deps,
-                    "entrypoints": {"client": ["longhall.game.Mod"]}, "mixins": ["odyssey.mixins.json"]}
+                    "entrypoints": {"client": ["odyssey.game.Mod"]}, "mixins": ["odyssey.mixins.json"]}
             raw = json.dumps(meta).encode()
             with zipfile.ZipFile(jar, "w") as archive:
                 archive.writestr("fabric.mod.json", raw)
                 archive.writestr("odyssey.mixins.json", "{}")
                 for name in ("Brand", "game/Mod", "net/Update", "net/Install"):
-                    archive.writestr(f"longhall/{name}.class", b"fixture")
+                    archive.writestr(f"odyssey/{name}.class", b"fixture")
             digest = release.sha256_file(jar)
             manifest = folder / last.MANIFEST
             fields = dict(format=1, version="1.2.3", url=f"{base}/download/v1.2.3/{jar.name}",

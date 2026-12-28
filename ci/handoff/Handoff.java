@@ -1,12 +1,12 @@
-package longhall.net;
+package odyssey.net;
 
 import java.io.IOException;
 import java.nio.file.*;
 import java.security.*;
 import java.util.*;
-import longhall.Brand;
 import net.fabricmc.loader.api.Version;
 import net.fabricmc.loader.api.metadata.version.VersionPredicate;
+import odyssey.Brand;
 import org.odyssey.mod.update.*;
 
 public final class Handoff {

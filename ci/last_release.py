@@ -40,8 +40,8 @@ def verify_source(folder, base, version, digest):
         raise ReleaseError("Source JAR is too large or does not match the pinned SHA-256.")
     with ZipFile(jar) as archive:
         names = archive.namelist()
-        required = {"fabric.mod.json", "longhall/Brand.class", "longhall/game/Mod.class",
-                    "longhall/net/Install.class", "longhall/net/Update.class"}
+        required = {"fabric.mod.json", "odyssey/Brand.class", "odyssey/game/Mod.class",
+                    "odyssey/net/Install.class", "odyssey/net/Update.class"}
         if (len(set(names)) != len(names) or ENTRYPOINT_CLASS in names or not required.issubset(names)
                 or archive.getinfo("fabric.mod.json").file_size > 16384):
             raise ReleaseError("Expected the original client with its updater and no duplicate entries.")
@@ -49,12 +49,12 @@ def verify_source(folder, base, version, digest):
         meta = json.loads(raw)
         deps = meta["depends"]
         if (meta["id"] != "odyssey" or meta["version"] != version or meta["environment"] != "client"
-                or meta["entrypoints"]["client"] != ["longhall.game.Mod"]
+                or meta["entrypoints"]["client"] != ["odyssey.game.Mod"]
                 or not meta["mixins"] or not set(meta["mixins"]).issubset(names)
                 or set(deps) != DEPENDENCIES - {KOTLIN} or deps["minecraft"] != GAME
                 or any(not value.strip() or not re.fullmatch(r"[^\r\n]{1,128}", value) for value in deps.values())):
             raise ReleaseError("Unexpected client, version or Minecraft dependencies.")
-    listing = subprocess.check_output(["javap", "-constants", "-classpath", jar, "longhall.Brand"], text=True)
+    listing = subprocess.check_output(["javap", "-constants", "-classpath", jar, "odyssey.Brand"], text=True)
     brand = dict(re.findall(r'public static final java.lang.String (\w+) = "([^"]*)";', listing))
     if (brand.get("ID") != meta["id"] or brand.get("VERSION") != version
             or brand.get("RELEASES", "").rstrip("/") != base or not brand.get("UPDATE_KEY")):
